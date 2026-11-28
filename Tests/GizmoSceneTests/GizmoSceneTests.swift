@@ -64,15 +64,15 @@ struct GLTFTests {
         #expect(abs(mid.angle - .pi / 4) < 1e-4)
     }
 
-    /// The status-pet example model, as make_bot.py writes it.
+    /// The status-pet example model, as make_usb.py writes it.
     @Test func loadsExampleBot() throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("examples/gizmobar/plugins/status-pet/models/gizmo-bot.glb")
+            .deletingLastPathComponent().appendingPathComponent("examples/gizmobar/plugins/status-pet/models/usb.glb")
         let doc = try GLTFDocument.load(url)
         #expect(Set(doc.animations.map(\.name)) == ["idle", "dance", "run", "sleep", "wave", "charge", "dance-charging", "happy"])
         #expect(doc.nodes.compactMap(\.name).contains("Antenna"))
         #expect(doc.nodes.compactMap(\.name).contains("Cable"))
-        #expect(doc.triangleCount == 12 * 12)
+        #expect(doc.triangleCount == 23 * 12)
     }
 
     @Test func rejectsGarbage() {
@@ -300,7 +300,7 @@ import AppKit
 @MainActor @Suite struct BotPose {
     @Test func danceMovesBothArmsAndLegs() throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("examples/gizmobar/plugins/status-pet/models/gizmo-bot.glb")
+            .deletingLastPathComponent().appendingPathComponent("examples/gizmobar/plugins/status-pet/models/usb.glb")
         let scene = try ModelScene.load(url, look: .toon)
         func pose(_ t: Float) -> [String: simd_quatf] {
             scene.pose(clip: "dance", time: t)
