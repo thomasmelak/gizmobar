@@ -36,6 +36,10 @@ cp Resources/AppIcon/AppIcon.icns "$OUT/Contents/Resources/AppIcon.icns"
 # The example config, so `gizmo config init` works without a source checkout.
 mkdir -p "$OUT/Contents/Resources/examples"
 cp -R examples/gizmobar "$OUT/Contents/Resources/examples/gizmobar"
+# Now playing for any app (browsers too); see scripts/build-adapter.sh.
+ADAPTER_ARCHS=()
+if [[ "${UNIVERSAL:-0}" == "1" ]]; then ADAPTER_ARCHS=(arm64 x86_64); fi
+scripts/build-adapter.sh "$OUT/Contents/Resources/mediaremote-adapter" ${ADAPTER_ARCHS[@]+"${ADAPTER_ARCHS[@]}"}
 
 PLIST="$OUT/Contents/Info.plist"
 if [[ -n "${VERSION:-}" ]]; then
@@ -53,6 +57,7 @@ if [[ -z "${SIGN_IDENTITY:-}" ]]; then
     echo "note: ad-hoc signing; run scripts/make-local-signing-cert.sh to keep privacy grants across builds"
   fi
 fi
+codesign --force --sign "${SIGN_IDENTITY:--}" "$OUT/Contents/Resources/mediaremote-adapter/MediaRemoteAdapter.framework/MediaRemoteAdapter"
 codesign --force --options runtime --sign "${SIGN_IDENTITY:--}" "$OUT/Contents/MacOS/gizmo"
 codesign --force --options runtime --entitlements Resources/Gizmobar.entitlements --sign "${SIGN_IDENTITY:--}" "$OUT"
 echo "built $OUT"

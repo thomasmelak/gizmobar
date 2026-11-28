@@ -70,7 +70,7 @@ debug_fallbacks = false
 # "com.tinyspeck.slackmacgap" = { glyph = "slack", color = "#e01e5a" }
 
 [media]
-# adapter = "~/.local/share/mediaremote-adapter"   # any app's media (browsers...), see README
+# adapter = "~/.local/share/mediaremote-adapter"   # your own build; Gizmobar.app ships one
 spectrum = true        # live audio from Core Audio taps; false = animated
 bands = 24
 visualizer = "ridgeline"  # ridgeline | bars | off

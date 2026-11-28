@@ -184,9 +184,13 @@ struct SceneSlot: View {
     var body: some View {
         let o = SceneOptions.parse(options)
         let size = inPopover ? (o.popoverSize ?? max(o.size, 200)) : min(o.size, store.config.bar.height - 6)
+        let clickable = onClick != nil || popover != nil || o.popoverSize != nil
         content(o, size: size, orbit: inPopover || showing)
             .frame(width: size, height: size)
-            .overlay(PointerArea(pointer: onClick != nil || popover != nil || o.popoverSize != nil, onHover: nil))
+            // A scene with nothing to do on click (a globe inside a pill)
+            // lets the click through to the pill.
+            .allowsHitTesting(clickable || inPopover)
+            .overlay(PointerArea(pointer: clickable, onHover: nil))
             .help(inPopover ? "" : (o.caption ?? ""))
             // A model on its own floats without the popover's panel.
             .barPopover(id: "scene.\(plugin)", isPresented: $showing, chrome: popover != nil) {
