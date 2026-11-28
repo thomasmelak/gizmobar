@@ -54,10 +54,26 @@ var __plugin = (() => {
         happy: "Fully charged",
         idle: "All quiet"
       })[m] ?? "";
+      // USB wears the theme: his stick in the icon color, stripe and feet in
+      // the accent, face and label in the label color, lights in "good".
+      const themeParts = {
+        Body: { color: "theme.icon" },
+        Head: { color: "theme.icon" },
+        Stripe: { color: "theme.accent" },
+        FootL: { color: "theme.accent" },
+        FootR: { color: "theme.accent" },
+        EyeL: { color: "theme.label" },
+        EyeR: { color: "theme.label" },
+        Mouth: { color: "theme.label" },
+        Label: { color: "theme.label" },
+        Antenna: { color: "theme.good" },
+        ChestLight: { color: "theme.good" },
+      };
       return () => {
         const m = mood();
         return import_sdk.ui.scene({
-          model: "models/gizmo-bot.glb",
+          model: "models/usb.glb",
+          parts: themeParts,
           size: 28,
           look: "toon",
           animation: { clip: m, loop: true, blend: 0.3 },

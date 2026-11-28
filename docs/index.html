@@ -129,7 +129,7 @@
     <span class="k">const</span> media = ctx.<span class="f">use</span>(<span class="s">"media"</span>);
 
     <span class="k">return</span> () => ui.<span class="f">scene</span>({
-      model: <span class="s">"models/gizmo-bot.glb"</span>,
+      model: <span class="s">"models/usb.glb"</span>,
       look: <span class="s">"toon"</span>,
       animation: media.value?.playing ? <span class="s">"dance"</span>
         : (cpu.value?.usage ?? <span class="n">0</span>) > <span class="n">0.8</span> ? <span class="s">"run"</span> : <span class="s">"idle"</span>,

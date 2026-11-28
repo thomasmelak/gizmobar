@@ -110,7 +110,7 @@ your plugin folder and point at it:
 
 ```ts
 ui.scene({
-  model: "models/gizmo-bot.glb",
+  model: "models/usb.glb",
   size: 28,                                   // clamped to the bar height
   look: "toon",                               // toon | pbr | unlit
   animation: { clip: "dance", loop: true, blend: 0.3 },
@@ -168,8 +168,9 @@ where you are and your `[[clock.world]]` zones.
 
 - `net-speed`: the built-in network widget as a plugin (providers, graphs, popover)
 - `theme-picker`: config, storage and requests
-- `status-pet`: a robot model that sleeps, dances, runs or idles with the
-  battery, music and CPU, and sits down with a cable in while charging
-  (`ui.scene`, clips, click to wave; `charging = false` turns that off)
+- `status-pet`: USB, a flash-drive model that sleeps, dances, runs or idles
+  with the battery, music and CPU, sits down with a cable in while charging,
+  and wears the theme's colors (`ui.scene`, clips, `parts` with `theme.*`
+  colors, click to wave; `charging = false` turns the charging looks off)
 - `uptime-globe`: pings your sites and pins them on the globe (`ctx.fetch`,
   timers, `ui.globe`)
