@@ -6,8 +6,8 @@ import GizmoCore
 /// Now playing, from up to three kinds of source:
 /// - Spotify and Music, read with AppleScript when they announce a change
 ///   (distributed notifications, so there's no polling);
-/// - any other app through mediaremote-adapter when `[media] adapter` is
-///   set (one long-running process streaming changes);
+/// - any other app through mediaremote-adapter, bundled in the app or set
+///   with `[media] adapter` (one long-running process streaming changes);
 /// - otherwise `nowplaying-cli`, polled every 3 s, when it's installed.
 /// Artwork is cached on disk and a color picked from it once per track.
 public actor MediaProvider: Provider {
@@ -201,9 +201,16 @@ public actor MediaProvider: Provider {
 
     // MARK: Other apps
 
+    /// The configured adapter folder, else the one bundled with the app.
+    private var adapterDir: URL? {
+        let dir = settings.adapter.map(GizmoPaths.expand)
+            ?? Bundle.main.resourceURL?.appendingPathComponent("mediaremote-adapter", isDirectory: true)
+        guard let dir, FileManager.default.fileExists(atPath: dir.appendingPathComponent("mediaremote-adapter.pl").path) else { return nil }
+        return dir
+    }
+
     private func startGeneric() {
-        if let dir = settings.adapter.map(GizmoPaths.expand),
-           FileManager.default.fileExists(atPath: dir.appendingPathComponent("mediaremote-adapter.pl").path) {
+        if let dir = adapterDir {
             startAdapter(dir)
         } else if Self.cli != nil {
             pollTask = Task { [weak self] in
@@ -220,7 +227,7 @@ public actor MediaProvider: Provider {
     }
 
     private func adapterPaths() -> (script: String, framework: String)? {
-        guard let dir = settings.adapter.map(GizmoPaths.expand) else { return nil }
+        guard let dir = adapterDir else { return nil }
         return (dir.appendingPathComponent("mediaremote-adapter.pl").path, dir.appendingPathComponent("MediaRemoteAdapter.framework").path)
     }
 
@@ -277,8 +284,9 @@ public actor MediaProvider: Provider {
             s[k] = Double(v).map(JSONValue.number) ?? .string(v)
         }
         if let id = s["clientBundleIdentifier"]?.string { s["bundleIdentifier"] = .string(id) }
-        if case .number(let rate)? = s["playbackRate"] { s["playing"] = .bool(rate > 0) }
-        if case .number(let e)? = s["elapsedTime"] { s["elapsedTime"] = .number(e) }
+        // Without a playback rate the player isn't sharing live state (as on
+        // macOS 26), and the elapsed time it reports is a stale 0.
+        if case .number(let rate)? = s["playbackRate"] { s["playing"] = .bool(rate > 0) } else { s["elapsedTime"] = nil }
         await applyGeneric(s, art: { _ in
             guard let d = try? await Command.run(cli, ["get", "artworkData"]),
                   let b64 = String(data: d, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
@@ -297,7 +305,8 @@ public actor MediaProvider: Provider {
         func num(_ k: String) -> Double? { if case .number(let n)? = s[k] { return n }; return nil }
         let playing: Bool = { if case .bool(let b)? = s["playing"] { return b }; return false }()
         var track = MediaTrack(title: title, artist: s["artist"]?.string ?? "", album: s["album"]?.string ?? "",
-                               duration: num("duration"), elapsed: num("elapsedTime"), elapsedAt: Date())
+                               duration: num("duration"), elapsed: num("elapsedTime"),
+                               elapsedAt: s["timestamp"]?.string.flatMap { try? Date($0, strategy: .iso8601) } ?? Date())
         let artID = Self.artID(s["artworkData"]?.string)
         keepArt(&track, from: sources[id]?.track, artID: artID, id: id)
         let name = await MainActor.run { Self.appName(id) }
