@@ -55,8 +55,7 @@ struct NowPlayingWidget: View {
 
     private func label(_ text: String, key: String, source: String, playing: Bool, tint: String) -> some View {
         let t = store.theme
-        // The visualizer leads with the title faint over it; hovering swaps
-        // to the full title, scrolling.
+        // Only the visualizer shows; hovering swaps it for the title, scrolling.
         return ZStack {
             // Inset from the pill's border so the ridges never touch it.
             AudioVisualizer(source: source, playing: playing, colors: [tint], placement: .bar, opacity: 0.9, cornerRadius: 4)
