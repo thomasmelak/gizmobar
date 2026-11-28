@@ -55,8 +55,7 @@ struct NowPlayingWidget: View {
 
     private func label(_ text: String, key: String, source: String, playing: Bool, tint: String) -> some View {
         let t = store.theme
-        // The visualizer leads with the title faint over it; hovering swaps
-        // to the full title, scrolling.
+        // Only the visualizer shows; hovering swaps it for the title, scrolling.
         return ZStack {
             // Inset from the pill's border so the ridges never touch it.
             AudioVisualizer(source: source, playing: playing, colors: [tint], placement: .bar, opacity: 0.9, cornerRadius: 4)
@@ -65,7 +64,7 @@ struct NowPlayingWidget: View {
             Marquee(text: text, scrolling: hovering)
                 .font(.custom(t.font, size: t.fontSize))
                 .foregroundStyle(Color(hex: t.label))
-                .opacity(hovering ? 1 : 0.5)
+                .opacity(hovering ? 1 : 0)
                 .id(key)
                 .transition(.opacity)
         }
@@ -685,7 +684,9 @@ private struct Scrubber: View {
     @Environment(BarStore.self) private var store
 
     var body: some View {
-        if let duration = source.track?.duration, duration > 0 {
+        // Without a reported position (nowplaying-cli on macOS 26) a seek bar
+        // would sit at 0:00 and do nothing.
+        if let duration = source.track?.duration, duration > 0, source.track?.elapsed != nil {
             TimelineView(.periodic(from: .now, by: source.isPlaying ? 1 : 3600)) { tl in
                 let pos = source.position(at: tl.date) ?? 0
                 VStack(spacing: 2) {

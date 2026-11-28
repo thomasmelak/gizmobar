@@ -132,16 +132,14 @@ monitor (`[aerospace] per_monitor = false` lists them all everywhere).
 ## Now playing
 
 Spotify and Music work out of the box (macOS asks once to let Gizmobar
-control them). For any other app (browsers, podcasts) install
-[mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) and
-point the bar at it:
+control them). Other apps (browsers, podcasts) come through
+[mediaremote-adapter](https://github.com/ungive/mediaremote-adapter), which
+ships inside Gizmobar.app. To use your own build instead:
 
 ```toml
 [media]
 adapter = "~/.local/share/mediaremote-adapter"   # holds mediaremote-adapter.pl + the framework
 ```
-
-Without it the bar falls back to `nowplaying-cli` when that's installed.
 The visualizer listens to each app on its own through Core Audio taps
 (macOS 14.2+, asks for audio capture once) and analyzes the sound the way
 [cava](https://github.com/karlstav/cava) does. It draws 3D ridges in the

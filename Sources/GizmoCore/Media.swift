@@ -14,9 +14,8 @@ public enum VisualizerStyle: String, Sendable, Codable, CaseIterable {
 /// `[media]` in config.toml.
 public struct MediaSettings: Sendable, Equatable, Decodable {
     /// Folder holding `mediaremote-adapter.pl` and `MediaRemoteAdapter.framework`
-    /// (github.com/ungive/mediaremote-adapter). With it, any app that plays
-    /// media (browsers, podcasts) shows up; without it only Spotify and Music,
-    /// plus `nowplaying-cli` when installed.
+    /// (github.com/ungive/mediaremote-adapter), so any app that plays media
+    /// (browsers, podcasts) shows up. Defaults to the copy bundled in the app.
     public var adapter: String?
     /// Live spectrum from a Core Audio tap (asks for audio capture once).
     /// Off, or when permission is denied, the bars animate on their own.
