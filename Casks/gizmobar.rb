@@ -1,6 +1,6 @@
 cask "gizmobar" do
-  version "0.2.0"
-  sha256 "3d04b2f962a2e2b74e8a20fd85f38ddb4695c065d067d297851a8eda7c779f66"
+  version "0.2.1"
+  sha256 "927af55aac84819621a3817b86926a3f36f4cbe4bdad1fb4935baf82577488f8"
 
   url "https://github.com/thomasmelak/gizmobar/releases/download/v#{version}/Gizmobar.zip"
   name "Gizmobar"
