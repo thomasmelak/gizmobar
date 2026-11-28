@@ -215,13 +215,28 @@ struct SceneSlot: View {
                 .onTapGesture { clicked(nil, o) }
         } else if let model = o.model, let dir = plugins.directories[plugin] {
             let url = model.hasPrefix("/") || model.hasPrefix("~") ? GizmoPaths.expand(model) : dir.appendingPathComponent(model)
-            ModelSceneView(url: url, options: o, orbit: orbit,
+            ModelSceneView(url: url, options: themed(o), orbit: orbit,
                            onClick: { part in clicked(part, o) },
                            onLoaded: { clips in plugins.dispatch?(plugin, "scene.loaded", ["clips": .array(clips.map(JSONValue.string))]) },
                            command: plugins.sceneCommands[plugin])
         } else {
             Image(systemName: "cube.transparent").font(.system(size: 14, weight: .light))
         }
+    }
+
+    /// Part colors may name theme tokens ("theme.accent"); the model gets
+    /// the current theme's hex, so it recolors when the theme changes.
+    private func themed(_ o: SceneOptions) -> SceneOptions {
+        guard o.parts.values.contains(where: { $0.color?.hasPrefix("theme.") == true }) else { return o }
+        let t = store.theme
+        let tokens = ["accent": t.accent, "icon": t.icon, "label": t.label, "good": t.good, "warn": t.warn, "bad": t.bad,
+                      "netUp": t.netUp, "netDown": t.netDown, "itemBackground": t.itemBackground,
+                      "itemBorder": t.itemBorder, "popupBackground": t.popupBackground]
+        var out = o
+        for (name, part) in o.parts {
+            out.parts[name]?.color = PluginNode.color(part.color, theme: tokens)
+        }
+        return out
     }
 
     private func clicked(_ part: String?, _ o: SceneOptions) {

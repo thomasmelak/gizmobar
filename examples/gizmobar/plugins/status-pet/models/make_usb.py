@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Builds gizmo-bot.glb: a small boxy robot with eight clips (idle, dance,
-run, sleep, wave, charge, dance-charging, happy) for the status-pet example. The plug,
-cable and chest light rest at zero scale and only show while charging. Run: python3 make_bot.py"""
+"""Builds usb.glb: USB, a flash-drive character with eight clips (idle,
+dance, run, sleep, wave, charge, dance-charging, happy) for the status-pet
+example. Run: python3 make_usb.py"""
 import json, math, struct
 
 bin_ = bytearray()
@@ -47,14 +47,20 @@ def box(sx, sy, sz, dy=0.0):
     return p, n, i
 
 
+# Material names are the theme roles the plugin recolors at run time
+# (see index.ts); these base colors only show where no theme applies.
 materials = [
     {"name": "Shell", "pbrMetallicRoughness": {"baseColorFactor": [0.43, 0.54, 1.0, 1], "metallicFactor": 0.1, "roughnessFactor": 0.5}},
-    {"name": "Face", "pbrMetallicRoughness": {"baseColorFactor": [0.9, 0.96, 1.0, 1], "metallicFactor": 0, "roughnessFactor": 0.6}},
+    {"name": "Screen", "pbrMetallicRoughness": {"baseColorFactor": [0.06, 0.06, 0.1, 1], "metallicFactor": 0, "roughnessFactor": 0.3}},
     {"name": "Ink", "pbrMetallicRoughness": {"baseColorFactor": [0.05, 0.02, 0.2, 1], "metallicFactor": 0, "roughnessFactor": 0.4}},
-    {"name": "Glow", "pbrMetallicRoughness": {"baseColorFactor": [0.72, 0.49, 1.0, 1], "metallicFactor": 0}, "emissiveFactor": [0.4, 0.2, 0.6]},
+    {"name": "Glow", "pbrMetallicRoughness": {"baseColorFactor": [0.8, 0.95, 1.0, 1], "metallicFactor": 0}, "emissiveFactor": [0.5, 0.6, 0.7]},
     {"name": "Charge", "pbrMetallicRoughness": {"baseColorFactor": [0.65, 0.89, 0.63, 1], "metallicFactor": 0}, "emissiveFactor": [0.3, 0.7, 0.3]},
     {"name": "Cord", "pbrMetallicRoughness": {"baseColorFactor": [0.42, 0.44, 0.53, 1], "metallicFactor": 0.2, "roughnessFactor": 0.6}},
+    {"name": "Metal", "pbrMetallicRoughness": {"baseColorFactor": [0.82, 0.84, 0.88, 1], "metallicFactor": 0.6, "roughnessFactor": 0.3}},
+    {"name": "Label", "pbrMetallicRoughness": {"baseColorFactor": [0.9, 0.92, 0.96, 1], "metallicFactor": 0, "roughnessFactor": 0.7}},
+    {"name": "Feet", "pbrMetallicRoughness": {"baseColorFactor": [0.98, 0.7, 0.45, 1], "metallicFactor": 0, "roughnessFactor": 0.6}},
 ]
+SHELL, SCREEN, INK, GLOW, CHARGE, CORD, METAL, LABEL, FEET = range(len(materials))
 meshes = []
 
 
@@ -64,22 +70,50 @@ def mesh(name, size, mat, dy=0.0):
     return len(meshes) - 1
 
 
-nodes = [
-    {"name": "Root", "children": [1]},
-    {"name": "Body", "mesh": mesh("Body", (0.5, 0.45, 0.35), 0), "translation": [0, 0.25, 0], "children": [2, 6, 7, 8, 9, 10, 11, 12]},
-    {"name": "Head", "mesh": mesh("Head", (0.42, 0.32, 0.32), 1), "translation": [0, 0.42, 0], "children": [3, 4, 5]},
-    {"name": "EyeL", "mesh": mesh("Eye", (0.07, 0.09, 0.02), 2), "translation": [-0.09, 0.02, 0.165]},
-    {"name": "EyeR", "mesh": mesh("Eye", (0.07, 0.09, 0.02), 2), "translation": [0.09, 0.02, 0.165]},
-    {"name": "Antenna", "mesh": mesh("Antenna", (0.06, 0.06, 0.06), 3), "translation": [0, 0.24, 0]},
-    {"name": "ArmL", "mesh": mesh("Arm", (0.1, 0.32, 0.1), 0, -0.14), "translation": [-0.32, 0.12, 0]},
-    {"name": "ArmR", "mesh": mesh("Arm", (0.1, 0.32, 0.1), 0, -0.14), "translation": [0.32, 0.12, 0]},
-    {"name": "LegL", "mesh": mesh("Leg", (0.12, 0.18, 0.12), 2, -0.09), "translation": [-0.12, -0.21, 0]},
-    {"name": "LegR", "mesh": mesh("Leg", (0.12, 0.18, 0.12), 2, -0.09), "translation": [0.12, -0.21, 0]},
-    {"name": "ChestLight", "mesh": mesh("ChestLight", (0.12, 0.12, 0.02), 4), "translation": [0, 0.02, 0.18], "scale": [0, 0, 0]},
-    {"name": "Plug", "mesh": mesh("Plug", (0.1, 0.1, 0.1), 5), "translation": [0, -0.05, -0.22], "scale": [0, 0, 0]},
-    {"name": "Cable", "mesh": mesh("Cable", (0.5, 0.035, 0.035), 5), "translation": [0.26, -0.15, -0.22], "rotation": [0, 0, -0.2588, 0.9659], "scale": [0, 0, 0]},
-]
-N = {n["name"]: i for i, n in enumerate(nodes)}
+# USB is a flash drive: the stick is two parts so he can nod (Body below,
+# Head above, joined at the seam), with the metal connector on top. Arms
+# hang from the shoulder and legs from the hip, so rotations swing them.
+# Plug, Cable and ChestLight rest at zero scale and show only while charging.
+nodes = [{"name": "Root", "children": []}]
+
+
+def node(name, parent, m=None, t=(0, 0, 0), **extra):
+    n = {"name": name, "translation": list(t), **extra}
+    if m is not None:
+        n["mesh"] = m
+    nodes.append(n)
+    i = len(nodes) - 1
+    p = nodes[0] if parent is None else nodes[N[parent]]
+    p.setdefault("children", []).append(i)
+    N[name] = i
+
+
+N = {"Root": 0}
+node("Body", "Root", mesh("Body", (0.4, 0.28, 0.22), SHELL), (0, 0.25, 0))
+node("Head", "Body", mesh("Head", (0.4, 0.34, 0.22), SHELL, 0.17), (0, 0.14, 0))
+node("Connector", "Head", mesh("Connector", (0.28, 0.16, 0.12), METAL), (0, 0.42, 0))
+node("PinL", "Connector", mesh("Pin", (0.05, 0.05, 0.02), INK), (-0.06, 0.02, 0.062))
+node("PinR", "Connector", mesh("Pin", (0.05, 0.05, 0.02), INK), (0.06, 0.02, 0.062))
+node("Face", "Head", mesh("Face", (0.3, 0.18, 0.012), SCREEN), (0, 0.19, 0.115))
+node("EyeL", "Head", mesh("Eye", (0.05, 0.06, 0.012), GLOW), (-0.07, 0.21, 0.122))
+node("EyeR", "Head", mesh("Eye", (0.05, 0.06, 0.012), GLOW), (0.07, 0.21, 0.122))
+node("Mouth", "Head", mesh("Mouth", (0.08, 0.016, 0.012), GLOW), (0, 0.145, 0.122))
+node("Antenna", "Head", mesh("Led", (0.04, 0.04, 0.012), CHARGE), (0.14, 0.3, 0.115))
+node("Label", "Body", mesh("Label", (0.3, 0.17, 0.012), LABEL), (0, -0.01, 0.115))
+node("Stripe", "Label", mesh("Stripe", (0.3, 0.03, 0.014), SHELL), (0, 0.05, 0.001))
+node("ChestLight", "Body", mesh("ChestLight", (0.18, 0.035, 0.014), CHARGE), (0, -0.06, 0.124), scale=[0, 0, 0])
+node("ArmL", "Body", mesh("Arm", (0.07, 0.22, 0.07), INK, -0.1), (-0.235, 0.1, 0))
+node("ArmR", "Body", mesh("Arm", (0.07, 0.22, 0.07), INK, -0.1), (0.235, 0.1, 0))
+node("HandL", "ArmL", mesh("Hand", (0.09, 0.07, 0.09), METAL), (0, -0.22, 0))
+node("HandR", "ArmR", mesh("Hand", (0.09, 0.07, 0.09), METAL), (0, -0.22, 0))
+node("LegL", "Body", mesh("Leg", (0.08, 0.12, 0.08), INK, -0.06), (-0.1, -0.14, 0))
+node("LegR", "Body", mesh("Leg", (0.08, 0.12, 0.08), INK, -0.06), (0.1, -0.14, 0))
+node("FootL", "LegL", mesh("Foot", (0.12, 0.05, 0.16), FEET), (0, -0.13, 0.03))
+node("FootR", "LegR", mesh("Foot", (0.12, 0.05, 0.16), FEET), (0, -0.13, 0.03))
+# Charging: a cable plugs onto his connector and trails off to the side.
+node("Plug", "Connector", mesh("Plug", (0.34, 0.12, 0.18), CORD), (0, 0.13, 0), scale=[0, 0, 0])
+node("Cable", "Connector", mesh("Cable", (0.55, 0.04, 0.04), CORD), (0.3, -0.08, 0), rotation=[0, 0, -0.4226, 0.9063], scale=[0, 0, 0])
+
 
 
 def q(axis, deg):
@@ -150,6 +184,8 @@ clip("sleep", [
     ("Head", "rotation", *wave(T(3, 6), lambda t: q((1, 0, 0), 22 + 3 * S(t / 3 * 2 * P)))),
     ("Body", "translation", *wave(T(3, 6), lambda t: [0, 0.24 + 0.012 * S(t / 3 * 2 * P), 0])),
     ("Antenna", "scale", *wave(T(3, 6), lambda t: [0.6, 0.6, 0.6])),
+    ("EyeL", "scale", *wave(T(3, 2), lambda t: [1, 0.2, 1])),
+    ("EyeR", "scale", *wave(T(3, 2), lambda t: [1, 0.2, 1])),
 ])
 clip("wave", [
     ("ArmR", "rotation", *wave(T(1.2, 12), lambda t: q((0, 0, 1), min(1, t / 0.25) * 150 + 20 * S(t * 4 * P)))),
@@ -185,7 +221,7 @@ clip("happy", [
     ("EyeR", "scale", *wave(T(0.8, 2), lambda t: [1, 0.45, 1])),
 ])
 
-doc = {"asset": {"version": "2.0", "generator": "gizmobar make_bot.py"}, "scene": 0, "scenes": [{"nodes": [0]}],
+doc = {"asset": {"version": "2.0", "generator": "gizmobar make_usb.py"}, "scene": 0, "scenes": [{"nodes": [0]}],
        "nodes": nodes, "meshes": meshes, "materials": materials, "animations": animations,
        "buffers": [{"byteLength": 0}], "bufferViews": views, "accessors": accessors}
 while len(bin_) % 4:
@@ -195,5 +231,5 @@ j = json.dumps(doc, separators=(",", ":")).encode()
 j += b" " * ((4 - len(j) % 4) % 4)
 out = struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(j) + 8 + len(bin_))
 out += struct.pack("<II", len(j), 0x4E4F534A) + j + struct.pack("<II", len(bin_), 0x004E4942) + bytes(bin_)
-open("gizmo-bot.glb", "wb").write(out)
-print(f"gizmo-bot.glb: {len(out)} bytes, {len(meshes)} meshes, clips {[a['name'] for a in animations]}")
+open("usb.glb", "wb").write(out)
+print(f"usb.glb: {len(out)} bytes, {len(meshes)} meshes, clips {[a['name'] for a in animations]}")
