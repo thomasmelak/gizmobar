@@ -65,7 +65,7 @@ struct NowPlayingWidget: View {
             Marquee(text: text, scrolling: hovering)
                 .font(.custom(t.font, size: t.fontSize))
                 .foregroundStyle(Color(hex: t.label))
-                .opacity(hovering ? 1 : 0.5)
+                .opacity(hovering ? 1 : 0)
                 .id(key)
                 .transition(.opacity)
         }
