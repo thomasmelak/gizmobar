@@ -277,8 +277,9 @@ public actor MediaProvider: Provider {
             s[k] = Double(v).map(JSONValue.number) ?? .string(v)
         }
         if let id = s["clientBundleIdentifier"]?.string { s["bundleIdentifier"] = .string(id) }
-        if case .number(let rate)? = s["playbackRate"] { s["playing"] = .bool(rate > 0) }
-        if case .number(let e)? = s["elapsedTime"] { s["elapsedTime"] = .number(e) }
+        // Without a playback rate the player isn't sharing live state (as on
+        // macOS 26), and the elapsed time it reports is a stale 0.
+        if case .number(let rate)? = s["playbackRate"] { s["playing"] = .bool(rate > 0) } else { s["elapsedTime"] = nil }
         await applyGeneric(s, art: { _ in
             guard let d = try? await Command.run(cli, ["get", "artworkData"]),
                   let b64 = String(data: d, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }

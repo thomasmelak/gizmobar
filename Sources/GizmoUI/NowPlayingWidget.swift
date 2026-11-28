@@ -685,7 +685,9 @@ private struct Scrubber: View {
     @Environment(BarStore.self) private var store
 
     var body: some View {
-        if let duration = source.track?.duration, duration > 0 {
+        // Without a reported position (nowplaying-cli on macOS 26) a seek bar
+        // would sit at 0:00 and do nothing.
+        if let duration = source.track?.duration, duration > 0, source.track?.elapsed != nil {
             TimelineView(.periodic(from: .now, by: source.isPlaying ? 1 : 3600)) { tl in
                 let pos = source.position(at: tl.date) ?? 0
                 VStack(spacing: 2) {
