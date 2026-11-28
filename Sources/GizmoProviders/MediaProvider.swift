@@ -235,7 +235,7 @@ public actor MediaProvider: Provider {
         guard let paths = adapterPaths() else { return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-        p.arguments = [paths.script, paths.framework, "stream"]
+        p.arguments = [paths.script, paths.framework, "stream", "--micros"]
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
@@ -267,7 +267,14 @@ public actor MediaProvider: Provider {
         } else {
             adapterState = payload
         }
-        await applyGeneric(adapterState, art: { s in
+        // --micros: exact times, with the moment the elapsed time was taken
+        // (whole seconds without it, which puts the seek bar up to 1 s off).
+        var s = adapterState
+        func micros(_ k: String) -> Double? { if case .number(let n)? = s[k] { return n / 1_000_000 }; return nil }
+        if let d = micros("durationMicros") { s["duration"] = .number(d) }
+        if let e = micros("elapsedTimeMicros") { s["elapsedTime"] = .number(e) }
+        if let t = micros("timestampEpochMicros") { s["elapsedAtEpoch"] = .number(t) }
+        await applyGeneric(s, art: { s in
             guard let b64 = s["artworkData"]?.string else { return nil }
             return Data(base64Encoded: b64)
         })
@@ -306,7 +313,7 @@ public actor MediaProvider: Provider {
         let playing: Bool = { if case .bool(let b)? = s["playing"] { return b }; return false }()
         var track = MediaTrack(title: title, artist: s["artist"]?.string ?? "", album: s["album"]?.string ?? "",
                                duration: num("duration"), elapsed: num("elapsedTime"),
-                               elapsedAt: s["timestamp"]?.string.flatMap { try? Date($0, strategy: .iso8601) } ?? Date())
+                               elapsedAt: num("elapsedAtEpoch").map(Date.init(timeIntervalSince1970:)) ?? Date())
         let artID = Self.artID(s["artworkData"]?.string)
         keepArt(&track, from: sources[id]?.track, artID: artID, id: id)
         let name = await MainActor.run { Self.appName(id) }
