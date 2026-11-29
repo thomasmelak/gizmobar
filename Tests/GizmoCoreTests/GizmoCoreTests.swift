@@ -875,3 +875,27 @@ struct ConfigSeederTests {
         #expect(c.layout.right.contains("status-pet"))
     }
 }
+
+@Suite("InputSources")
+struct InputSourceTests {
+    @Test func labelsUseLanguageAndStayUnique() {
+        let s = InputSourceStatus.labels([
+            (id: "com.apple.keylayout.US", name: "U.S.", language: "en"),
+            (id: "com.apple.keylayout.Amharic", name: "Amharic", language: "am"),
+        ])
+        #expect(s.map(\.label) == ["EN", "AM"])
+        let dup = InputSourceStatus.labels([
+            (id: "a", name: "U.S.", language: "en"),
+            (id: "b", name: "British", language: "en-GB"),
+        ])
+        #expect(dup.map(\.label) == ["US", "BRI"])
+    }
+
+    @Test func snapshotAppliesInputSource() {
+        var snap = BarSnapshot()
+        let s = InputSourceStatus(sources: [.init(id: "a", name: "U.S.", label: "EN")], current: "a")
+        snap.apply(BarEvent(topic: Topic.inputSource, payload: JSONValue(encoding: s)))
+        #expect(snap.inputSource == s)
+        #expect(snap.inputSource?.selected?.label == "EN")
+    }
+}

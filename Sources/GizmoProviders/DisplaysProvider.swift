@@ -4,7 +4,8 @@ import CoreGraphics
 import IOKit
 import GizmoCore
 
-/// Brightness and contrast for every display, plus Night Shift.
+/// Brightness and contrast for every display, Night Shift, and the
+/// built-in keyboard's backlight.
 ///
 /// - Built-in and Apple displays: DisplayServices (the private framework
 ///   behind the brightness keys).
@@ -82,6 +83,22 @@ public actor DisplaysProvider: Provider {
         await publish()
     }
 
+    public func setKeyboard(_ value: Int) async {
+        let v = min(max(value, 0), 100)
+        // Moving the slider takes over from automatic brightness, like the keys do.
+        if KeyboardBacklight.autoEnabled() == true { KeyboardBacklight.setAuto(false) }
+        KeyboardBacklight.set(Float(v) / 100)
+        status.keyboard = v
+        status.keyboardAuto = KeyboardBacklight.autoEnabled()
+        await publish()
+    }
+
+    public func toggleKeyboardAuto() async {
+        KeyboardBacklight.setAuto(!(KeyboardBacklight.autoEnabled() ?? false))
+        readKeyboard()
+        await publish()
+    }
+
     // MARK: Reading
 
     private func rescan(full: Bool) async {
@@ -114,6 +131,7 @@ public actor DisplaysProvider: Provider {
         }
         status.displays = displays
         readNightShift()
+        readKeyboard()
         await publish()
     }
 
@@ -129,6 +147,11 @@ public actor DisplaysProvider: Provider {
         guard let level, level != d.brightness else { return }
         status.displays[i].brightness = level
         await publish()
+    }
+
+    private func readKeyboard() {
+        status.keyboard = KeyboardBacklight.get().map { Int(($0 * 100).rounded()) }
+        status.keyboardAuto = status.keyboard == nil ? nil : KeyboardBacklight.autoEnabled()
     }
 
     private func readNightShift() {
@@ -284,6 +307,58 @@ enum SoftwareDimming {
         }
         let max = Float(0.15 + 0.85 * level)
         CGSetDisplayTransferByFormula(id, 0, max, 1, 0, max, 1, 0, max, 1)
+    }
+}
+
+// MARK: - Keyboard backlight (CoreBrightness's KeyboardBrightnessClient)
+
+/// The built-in keyboard's backlight, through the same private client the
+/// brightness keys and Control Center use. nil on Macs without one.
+enum KeyboardBacklight {
+    private typealias GetBrightness = @convention(c) (AnyObject, Selector, UInt64) -> Float
+    private typealias SetBrightness = @convention(c) (AnyObject, Selector, Float, UInt64) -> Bool
+    private typealias GetAuto = @convention(c) (AnyObject, Selector, UInt64) -> Bool
+    private typealias SetAuto = @convention(c) (AnyObject, Selector, Bool, UInt64) -> Bool
+    private typealias IsBuiltIn = @convention(c) (AnyObject, Selector, UInt64) -> Bool
+
+    nonisolated(unsafe) private static let client: NSObject? = {
+        _ = dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LAZY)
+        return (NSClassFromString("KeyboardBrightnessClient") as? NSObject.Type)?.init()
+    }()
+
+    private static func imp<T>(_ name: String, _: T.Type) -> T? {
+        guard let client, client.responds(to: Selector(name)) else { return nil }
+        return unsafeBitCast(client.method(for: Selector(name)), to: T.self)
+    }
+
+    /// The built-in keyboard's backlight id (usually 1).
+    nonisolated(unsafe) private static let keyboardID: UInt64? = {
+        guard let client, client.responds(to: Selector(("copyKeyboardBacklightIDs"))),
+              let ids = client.perform(Selector(("copyKeyboardBacklightIDs")))?.takeRetainedValue() as? [NSNumber],
+              !ids.isEmpty else { return nil }
+        let builtIn = imp("isKeyboardBuiltIn:", IsBuiltIn.self)
+        let id = ids.first { n in builtIn.map { $0(client, Selector(("isKeyboardBuiltIn:")), n.uint64Value) } ?? true } ?? ids[0]
+        return id.uint64Value
+    }()
+
+    static func get() -> Float? {
+        guard let client, let id = keyboardID, let f = imp("brightnessForKeyboard:", GetBrightness.self) else { return nil }
+        return min(max(f(client, Selector(("brightnessForKeyboard:")), id), 0), 1)
+    }
+
+    static func set(_ value: Float) {
+        guard let client, let id = keyboardID, let f = imp("setBrightness:forKeyboard:", SetBrightness.self) else { return }
+        _ = f(client, Selector(("setBrightness:forKeyboard:")), min(max(value, 0), 1), id)
+    }
+
+    static func autoEnabled() -> Bool? {
+        guard let client, let id = keyboardID, let f = imp("isAutoBrightnessEnabledForKeyboard:", GetAuto.self) else { return nil }
+        return f(client, Selector(("isAutoBrightnessEnabledForKeyboard:")), id)
+    }
+
+    static func setAuto(_ on: Bool) {
+        guard let client, let id = keyboardID, let f = imp("enableAutoBrightness:forKeyboard:", SetAuto.self) else { return }
+        _ = f(client, Selector(("enableAutoBrightness:forKeyboard:")), on, id)
     }
 }
 

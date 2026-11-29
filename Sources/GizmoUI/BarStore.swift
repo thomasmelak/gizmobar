@@ -107,6 +107,10 @@ public enum BarRequest {
     public static func spotifyPlay(_ uri: String) -> String { "spotify.play:\(uri)" }
     public static func setTheme(_ id: String) -> String { "theme.set:\(id)" }
     public static func setWarmth(_ v: Int) -> String { "displays.warmth:\(v)" }
+    public static func setKeyboardBrightness(_ v: Int) -> String { "displays.keyboard:\(v)" }
+    public static let toggleKeyboardAuto = "displays.keyboard.auto.toggle"
+    public static let nextInputSource = "input.next"
+    public static func selectInputSource(_ id: String) -> String { "input.select:\(id)" }
 }
 
 public struct PopoverToggle: Equatable, Sendable {

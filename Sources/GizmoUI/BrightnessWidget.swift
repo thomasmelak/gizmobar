@@ -2,8 +2,8 @@ import SwiftUI
 import GizmoCore
 
 /// Sun icon and the main display's brightness. Click for the Displays
-/// popover: a section per display (brightness, plus contrast over DDC) and
-/// Night Shift with its warmth.
+/// popover: a section per display (brightness, plus contrast over DDC), the
+/// keyboard backlight, and Night Shift with its warmth.
 struct BrightnessWidget: View {
     @Environment(BarStore.self) private var store
     @State private var showing = false
@@ -55,6 +55,20 @@ struct DisplaysPopover: View {
                         LevelRow(icon: "circle.lefthalf.filled", value: d.contrast) { v in
                             store.request(BarRequest.setContrast(display: d.id, v))
                         }
+                    }
+                }
+                if let level = s.keyboard {
+                    PopupDivider()
+                    PopupRow(icon: "keyboard", text: "Keyboard") {
+                        if let auto = s.keyboardAuto {
+                            HStack(spacing: 6) {
+                                Text("Auto").font(.system(size: 11)).foregroundStyle(Color(hex: t.label).opacity(0.7))
+                                BarSwitch(isOn: auto) { store.request(BarRequest.toggleKeyboardAuto) }
+                            }
+                        }
+                    }
+                    LevelRow(icon: "light.max", value: level) { v in
+                        store.request(BarRequest.setKeyboardBrightness(v))
                     }
                 }
                 if let on = s.nightShift {

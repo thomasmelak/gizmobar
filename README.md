@@ -200,6 +200,11 @@ The custom pack is whichever pack `custom_pack` names (Custom Icons by
 default, then Tefer Line). Start your own with `gizmo icons init my-icons`,
 drop `<bundle-id>.svg` files into it, and the bar picks them up live, no reload.
 
+`"input"` in the layout shows the keyboard input language ("EN", "AM") when
+more than one is enabled: click for the next one, right-click for the list.
+The brightness popover has a keyboard backlight slider (with its automatic
+mode) on Macs that have one.
+
 ## Layout
 
 ```
