@@ -158,6 +158,13 @@ the last 10 minutes (`[media] audio_sources = ["bundle.id"]` adds more).
 Lyrics come from [LRCLIB](https://lrclib.net), synced when it has timings
 (`[lyrics] enabled = false` to turn them off).
 
+The popover's header has two more buttons. Full screen shows art, lyrics,
+controls and the visualizer across the screen, side by side or centered
+(switch in the top left; Esc goes back). The window button pops Now Playing
+out into its own window: drag it by its header, resize it (small is a
+compact card, big is the full layout), and pin it to keep it above other
+windows on every Space. It reopens where you left it.
+
 ### Spotify
 
 Signing in adds the up-next queue beside the album art and your playlists
