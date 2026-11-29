@@ -47,7 +47,7 @@ final class PopoverController {
                 }
             }
             .overlay { if chrome { shape.strokeBorder(Color(hex: t.popupBorder).opacity(0.6), lineWidth: 1) } }
-            .modifier(CornerPin())
+            .modifier(CornerPin(backdrop: !chrome))
             .font(.custom(t.font, size: t.fontSize))
             .foregroundStyle(Color(hex: t.label))
             .environment(store)
@@ -144,6 +144,11 @@ final class PopoverPanel: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         acceptsMouseMovedEvents = true
+        // A clear window lets clicks on its transparent pixels fall through
+        // to the app behind, which closes an unpinned popover. Setting this
+        // explicitly makes the whole panel take the mouse, so dragging a
+        // floating model or aiming at its pin can't miss and dismiss it.
+        ignoresMouseEvents = false
     }
 
     override var canBecomeKey: Bool { false }
@@ -212,6 +217,8 @@ struct HeaderPinKey: PreferenceKey {
 
 /// Keeps the open popover up when you click elsewhere.
 struct PinButton: View {
+    /// A soft disc behind the pin, for popovers with no panel behind it.
+    var backdrop = false
     @Environment(PopoverPin.self) private var pin
     @Environment(BarStore.self) private var store
     @State private var hovering = false
@@ -222,7 +229,13 @@ struct PinButton: View {
             .font(.system(size: 10, weight: .medium))
             .rotationEffect(.degrees(pin.pinned ? 0 : 45))
             .foregroundStyle(Color(hex: pin.pinned ? t.accent : t.label).opacity(pin.pinned || hovering ? 1 : 0.45))
-            .frame(width: 18, height: 18)
+            .frame(width: backdrop ? 22 : 18, height: backdrop ? 22 : 18)
+            .background {
+                if backdrop {
+                    Circle().fill(Color(hex: t.popupBackground).opacity(hovering || pin.pinned ? 0.9 : 0.6))
+                        .overlay(Circle().strokeBorder(Color(hex: t.popupBorder).opacity(0.5), lineWidth: 1))
+                }
+            }
             .contentShape(Rectangle())
             .help(pin.pinned ? "Unpin" : "Pin open")
             .animation(.easeOut(duration: 0.15), value: pin.pinned)
@@ -232,13 +245,14 @@ struct PinButton: View {
 
 /// A pin in the corner for popovers without a header.
 private struct CornerPin: ViewModifier {
+    var backdrop = false
     @State private var headerHasPin = false
 
     func body(content: Content) -> some View {
         content
             .onPreferenceChange(HeaderPinKey.self) { headerHasPin = $0 }
             .overlay(alignment: .topTrailing) {
-                if !headerHasPin { PinButton().padding(2) }
+                if !headerHasPin { PinButton(backdrop: backdrop).padding(2) }
             }
     }
 }
