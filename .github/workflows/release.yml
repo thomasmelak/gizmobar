@@ -100,6 +100,7 @@ jobs:
           sed -i '' -E \
             -e "s/^  version \".*\"/  version \"$VERSION\"/" \
             -e "s/^  sha256 \".*\"/  sha256 \"$SHA\"/" \
+            -e "s#^  url \".*/releases/download/.*/Gizmobar.zip\"#  url \"https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/Gizmobar.zip\"#" \
             Casks/gizmobar.rb
           if git diff --quiet; then
             echo "Cask already at $VERSION"
