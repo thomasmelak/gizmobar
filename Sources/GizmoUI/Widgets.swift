@@ -173,6 +173,7 @@ enum WidgetRegistry {
         case "theme": ThemeWidget()
         case "now_playing": NowPlayingWidget()
         case "globe": GlobeWidget()
+        case "input": InputSourceWidget()
         default: PluginOrMissing(id: id)
         }
     }

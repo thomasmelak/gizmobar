@@ -62,6 +62,8 @@ public struct BarSnapshot: Sendable, Equatable {
     public var battery: BatteryStatus?
     public var audio: AudioStatus?
     public var displays: DisplaysStatus?
+    /// Keyboard input sources; the bar shows them only when there are two or more.
+    public var inputSource: InputSourceStatus?
     public var nowPlaying = NowPlayingStatus()
     public var spotify = SpotifyStatus()
     /// Lyrics of the shown track, when found.
@@ -114,6 +116,9 @@ public struct BarSnapshot: Sendable, Equatable {
 
         case Topic.displays:
             displays = event.payload.decode(DisplaysStatus.self)
+
+        case Topic.inputSource:
+            inputSource = event.payload.decode(InputSourceStatus.self)
 
         case Topic.media:
             nowPlaying = event.payload.decode(NowPlayingStatus.self) ?? NowPlayingStatus()

@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var battery: BatteryProvider!
     private var audio: AudioProvider!
     private var displays: DisplaysProvider!
+    private var input: InputSourceProvider!
     private var apps: AppsProvider!
     private var media: MediaProvider!
     private var spectrum: SpectrumProvider!
@@ -45,12 +46,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         battery = BatteryProvider()
         audio = AudioProvider()
         displays = DisplaysProvider()
+        input = InputSourceProvider()
         apps = AppsProvider()
         media = MediaProvider(settings: config.media)
         spectrum = SpectrumProvider(settings: config.media)
         spotify = SpotifyProvider(settings: config.spotify, media: media)
         lyrics = LyricsProvider(settings: config.lyrics)
-        providers = [ClockProvider(), apps, aerospace, SystemProvider(), network, battery, audio, displays, media, spectrum, spotify, lyrics]
+        providers = [ClockProvider(), apps, aerospace, SystemProvider(), network, battery, audio, displays, input, media, spectrum, spotify, lyrics]
         watchPlayback()
         store.onRequest = { [weak self] name in self?.handleRequest(name) }
         store.onFocusWorkspace = { [aerospace] ws in
@@ -175,6 +177,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case "displays.contrast":
                 if let a = Self.displayArg(arg) { await displays.setContrast(display: a.0, a.1) }
             case "displays.warmth": if let v = arg.flatMap(Int.init) { await displays.setWarmth(v) }
+            case "displays.keyboard": if let v = arg.flatMap(Int.init) { await displays.setKeyboard(v) }
+            case BarRequest.toggleKeyboardAuto: await displays.toggleKeyboardAuto()
+            case BarRequest.nextInputSource: await input.next()
+            case "input.select": if let id = arg { await input.select(id) }
             default: NSLog("gizmobar: unknown request \(name)")
             }
         }

@@ -136,7 +136,7 @@ public struct Layout: Sendable, Equatable, Decodable {
     /// Every widget id in the layout.
     public var all: [String] { left + center + right }
 
-    public init(left: [String] = ["logo", "workspaces"], center: [String] = ["front_app"], right: [String] = ["now_playing", "network", "system", "battery", "brightness", "volume", "theme", "clock", "status-pet", "uptime-globe"]) {
+    public init(left: [String] = ["logo", "workspaces"], center: [String] = ["front_app"], right: [String] = ["now_playing", "network", "system", "battery", "brightness", "volume", "theme", "input", "clock", "status-pet", "uptime-globe"]) {
         self.left = left
         self.center = center
         self.right = right

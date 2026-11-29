@@ -16,13 +16,15 @@ final class FullscreenController {
     var isOpen: Bool { panel != nil }
 
     /// `content` gets the size it may fill (the screen minus a margin).
-    func present<Content: View>(on screen: NSScreen? = nil, store: BarStore, title: String?,
+    /// `fullBleed`: the content gets the whole screen and draws its own
+    /// backdrop (Now Playing); the exit button still sits top right.
+    func present<Content: View>(on screen: NSScreen? = nil, store: BarStore, title: String?, fullBleed: Bool = false,
                                 @ViewBuilder content: @escaping (CGSize) -> Content) {
         close()
         let screen = screen ?? Self.screenUnderPointer()
         guard let screen else { return }
         let frame = screen.frame
-        let root = FullscreenView(title: title, size: frame.size, close: { [weak self] in self?.close() }) { size in
+        let root = FullscreenView(title: title, size: frame.size, fullBleed: fullBleed, close: { [weak self] in self?.close() }) { size in
             AnyView(content(size))
         }
         .environment(store)
@@ -97,13 +99,14 @@ final class FullscreenPanel: NSPanel {
 private struct FullscreenView: View {
     let title: String?
     let size: CGSize
+    var fullBleed = false
     let close: () -> Void
     let content: (CGSize) -> AnyView
     @Environment(BarStore.self) private var store
 
     var body: some View {
         let t = store.theme
-        let margin: CGFloat = 72
+        let margin: CGFloat = fullBleed ? 0 : 72
         let fill = CGSize(width: max(size.width - margin * 2, 100), height: max(size.height - margin * 2, 100))
         ZStack {
             ZStack {

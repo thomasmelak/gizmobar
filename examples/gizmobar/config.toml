@@ -15,9 +15,10 @@ autohide = "fullscreen"  # never | fullscreen | always: slides away, back when t
 [layout]
 left = ["logo", "workspaces"]
 center = ["front_app"]
+# "input" shows the keyboard language when more than one is enabled.
 # Plugins and "globe" go in any list too. "status-pet" is USB, the flash
 # drive pet; "uptime-globe" pins site checks on a dot globe.
-right = ["now_playing", "network", "system", "battery", "brightness", "volume", "theme", "clock", "status-pet", "uptime-globe"]
+right = ["now_playing", "network", "system", "battery", "brightness", "volume", "theme", "input", "clock", "status-pet", "uptime-globe"]
 
 [logo]
 # image = "~/.config/gizmobar/logo.svg"   # default: the Gizmobar app icon

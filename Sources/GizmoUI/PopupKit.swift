@@ -10,6 +10,8 @@ struct PopupHeader<Trailing: View>: View {
     let icon: String
     let title: String
     var action: (@MainActor () -> Void)?
+    /// Buttons between the title area and the pin (detach, full screen).
+    var accessories: AnyView?
     @ViewBuilder var trailing: Trailing
     @Environment(BarStore.self) private var store
     @Environment(PopoverPin.self) private var pin: PopoverPin?
@@ -29,6 +31,7 @@ struct PopupHeader<Trailing: View>: View {
             }
             .foregroundStyle(Color(hex: hovering && action != nil ? t.label : t.accent))
             .barAction(onHover: { hovering = $0 }, action)
+            if let accessories { accessories }
             if pin != nil { PinButton() }
         }
         .padding(.bottom, 4)
@@ -38,7 +41,7 @@ struct PopupHeader<Trailing: View>: View {
 
 extension PopupHeader where Trailing == EmptyView {
     init(icon: String, title: String, action: (@MainActor () -> Void)? = nil) {
-        self.init(icon: icon, title: title, action: action) { EmptyView() }
+        self.init(icon: icon, title: title, action: action, accessories: nil) { EmptyView() }
     }
 }
 

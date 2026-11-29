@@ -172,7 +172,14 @@ struct NowPlayingPopover: View {
                     if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: shown.id) {
                         NSWorkspace.shared.openApplication(at: url, configuration: .init())
                     }
-                }) {
+                }, accessories: AnyView(HStack(spacing: 6) {
+                    ChromeButton(icon: "macwindow.on.rectangle", help: "Open in a window") {
+                        NowPlayingWindowController.shared.show(store: store)
+                    }
+                    ChromeButton(icon: "arrow.up.left.and.arrow.down.right", help: "Full screen") {
+                        FullscreenController.shared.presentNowPlaying(store: store)
+                    }
+                })) {
                     // The app that's playing; click the header to open it.
                     HStack(spacing: 6) {
                         Text(shown.name).font(.system(size: 11)).foregroundStyle(Color(hex: t.label).opacity(0.7))
@@ -196,9 +203,6 @@ struct NowPlayingPopover: View {
                         .frame(width: Self.left)
                         AudioVisualizer(source: source.id, playing: source.isActive, colors: [t.accent], cornerRadius: 10)
                             .frame(width: Self.right, height: 180)
-                            .fullscreenable(title: source.name) { _ in
-                                AudioVisualizer(source: source.id, playing: source.isActive, colors: [t.accent], cornerRadius: 16)
-                            }
                     }
                 }
             }
@@ -264,9 +268,6 @@ private struct MediaPane: View {
                 }
                 AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 10)
                     .frame(minHeight: 88, maxHeight: .infinity)
-                    .fullscreenable(title: track.artist.isEmpty ? track.title : "\(track.title) · \(track.artist)") { _ in
-                        AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 16)
-                    }
                 if spotify && !sp.signedIn {
                     SpotifySignIn()
                 }
@@ -316,35 +317,46 @@ private struct LyricsView: View {
     let lyrics: Lyrics
     let source: MediaSource
     let tint: String
+    var fontSize: CGFloat = 14
+    /// nil fills the height it's given.
+    var height: CGFloat? = 200
+    var centered = false
     @Environment(BarStore.self) private var store
 
     var body: some View {
         let t = store.theme
+        let align: Alignment = centered ? .center : .leading
         TimelineView(.periodic(from: .now, by: source.isPlaying && lyrics.isSynced ? 0.25 : 3600)) { tl in
             let current = lyrics.index(at: source.position(at: tl.date) ?? 0)
+            GeometryReader { geo in
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: centered ? .center : .leading, spacing: fontSize * 0.6) {
                         ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { i, line in
                             Text(line.text.isEmpty ? " " : line.text)
-                                .font(.system(size: 14, weight: i == current ? .bold : .medium))
+                                .font(.system(size: i == current && fontSize > 14 ? fontSize * 1.25 : fontSize,
+                                              weight: i == current ? .bold : .medium))
                                 .foregroundStyle(Color(hex: i == current ? tint : t.label).opacity(current == nil || i == current ? 1 : 0.45))
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .multilineTextAlignment(centered ? .center : .leading)
+                                .frame(maxWidth: .infinity, alignment: align)
                                 .id(i)
                                 .onTapGesture {
                                     if let time = line.time { store.request(BarRequest.mediaSeek(time)) }
                                 }
                         }
                     }
-                    .padding(.vertical, 80)
+                    // Room above and below so the first and last lines can sit in the middle.
+                    .padding(.vertical, geo.size.height * 0.4)
                 }
                 .onChange(of: current) { _, i in
                     if let i { withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(i, anchor: .center) } }
                 }
                 .onAppear { if let current { proxy.scrollTo(current, anchor: .center) } }
             }
+            }
         }
-        .frame(height: 200)
+        .frame(height: height)
+        .frame(maxHeight: height == nil ? .infinity : nil)
         .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.15),
                                      .init(color: .black, location: 0.85), .init(color: .clear, location: 1)],
                              startPoint: .top, endPoint: .bottom))
@@ -763,3 +775,233 @@ private struct ControlButton: View {
             .barAction(onHover: { hovering = $0 }, action)
     }
 }
+
+// MARK: - Full screen and detached window
+
+/// How the big Now Playing view lays out: side by side (art and controls
+/// left, lyrics right, visualizer below them) or a centered stage (art in
+/// the middle, a few lyric lines under it, the visualizer behind).
+enum NowPlayingLayout: String, CaseIterable {
+    case sideBySide, stage
+
+    var icon: String { self == .sideBySide ? "rectangle.split.2x1" : "rectangle.center.inset.filled" }
+    var help: String { self == .sideBySide ? "Side by side" : "Centered" }
+}
+
+/// Picks the layout; remembered for full screen and the window alike.
+struct NowPlayingLayoutSwitch: View {
+    @AppStorage("nowPlaying.layout") private var layout = NowPlayingLayout.sideBySide.rawValue
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(NowPlayingLayout.allCases, id: \.self) { l in
+                ChromeButton(icon: l.icon, help: l.help, size: 26, active: layout == l.rawValue) {
+                    withAnimation(.easeInOut(duration: 0.3)) { layout = l.rawValue }
+                }
+            }
+        }
+    }
+}
+
+/// Now Playing at any size: the full screen view and the detached window.
+/// Small windows get a compact card; bigger ones the chosen layout.
+struct NowPlayingStage: View {
+    var size: CGSize
+    /// Full screen: draws its own header on the left (exit is top right).
+    var fullscreen = false
+    @Environment(BarStore.self) private var store
+    @AppStorage("nowPlaying.layout") private var layoutRaw = NowPlayingLayout.sideBySide.rawValue
+
+    private var layout: NowPlayingLayout { NowPlayingLayout(rawValue: layoutRaw) ?? .sideBySide }
+
+    var body: some View {
+        let t = store.theme
+        let header: CGFloat = fullscreen ? 70 : 0
+        let area = CGSize(width: size.width, height: max(size.height - header, 120))
+        ZStack(alignment: .top) {
+            backdrop
+            VStack(spacing: 0) {
+                if fullscreen {
+                    HStack(spacing: 12) {
+                        Image(systemName: "music.note").font(.system(size: 16, weight: .light))
+                        Text(title).font(.custom(t.font, size: t.fontSize + 2).weight(.semibold))
+                        NowPlayingLayoutSwitch().padding(.leading, 8)
+                        Spacer()
+                    }
+                    .foregroundStyle(Color(hex: t.accent))
+                    .padding(.leading, 28).padding(.trailing, 140)
+                    .frame(height: header)
+                }
+                content(area)
+                    .frame(width: area.width, height: area.height)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+        .font(.custom(t.font, size: t.fontSize))
+        .foregroundStyle(Color(hex: t.label))
+        .animation(.easeInOut(duration: 0.35), value: layoutRaw)
+    }
+
+    private var title: String {
+        guard let shown = store.shownSource else { return "Now Playing" }
+        return "Now Playing · \(shown.name)"
+    }
+
+    /// The album art blurred into a wash of its colors.
+    @ViewBuilder
+    private var backdrop: some View {
+        let t = store.theme
+        ZStack {
+            Color(hex: t.popupBackground).opacity(0.85)
+            if case .media(let source)? = store.shownSource, let path = source.track?.artworkPath,
+               let image = ArtImages.image(path) {
+                Image(nsImage: image).resizable().scaledToFill()
+                    .frame(width: size.width, height: size.height)
+                    .blur(radius: min(size.width, size.height) / 8)
+                    .opacity(0.5)
+                    .id(path)
+                    .transition(.opacity)
+            }
+            LinearGradient(colors: [.black.opacity(0.0), .black.opacity(0.35)], startPoint: .top, endPoint: .bottom)
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func content(_ area: CGSize) -> some View {
+        let t = store.theme
+        switch store.shownSource {
+        case .media(let source)?:
+            if let track = source.track {
+                let tint = track.artColor ?? t.accent
+                if area.width < 620 || area.height < 360 {
+                    compact(source, track, tint, area)
+                } else if layout == .stage {
+                    stage(source, track, tint, area)
+                } else {
+                    sideBySide(source, track, tint, area)
+                }
+            }
+        case .audio(let source)?:
+            let s = min(area.width, area.height)
+            VStack(spacing: s * 0.04) {
+                AppIconView(app: AppRef(bundleID: source.id, name: source.name), size: s * 0.28)
+                Text(source.name).font(.custom(t.font, size: t.fontSize + 6).bold())
+                Text(source.isActive ? "Playing sound" : "Quiet").foregroundStyle(Color(hex: t.label).opacity(0.7))
+                AudioVisualizer(source: source.id, playing: source.isActive, colors: [t.accent], cornerRadius: 14)
+                    .frame(width: area.width * 0.7, height: area.height * 0.3)
+            }
+            .frame(width: area.width, height: area.height)
+        case nil:
+            Text("Nothing playing").foregroundStyle(Color(hex: t.label).opacity(0.6))
+                .frame(width: area.width, height: area.height)
+        }
+    }
+
+    // MARK: Layouts
+
+    private func sideBySide(_ source: MediaSource, _ track: MediaTrack, _ tint: String, _ area: CGSize) -> some View {
+        let pad = max(min(area.width, area.height) * 0.07, 24)
+        let art = min(area.height * 0.55, area.width * 0.32)
+        let lyricSize = max(min(area.height / 30, 26), 15)
+        return HStack(alignment: .center, spacing: pad) {
+            VStack(alignment: .leading, spacing: 14) {
+                ArtView(path: track.artworkPath, key: track.key, tint: tint, size: art) {
+                    store.request(BarRequest.mediaToggle)
+                }
+                trackText(track, tint, size: lyricSize * 0.9)
+                Scrubber(source: source, tint: tint)
+                Controls(source: source, tint: tint)
+            }
+            .frame(width: art)
+            VStack(alignment: .leading, spacing: pad * 0.5) {
+                lyrics(source, track, tint, fontSize: lyricSize, height: nil, centered: false)
+                AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 14)
+                    .frame(height: area.height * 0.22)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(.horizontal, pad)
+        .padding(.vertical, pad * 0.6)
+    }
+
+    private func stage(_ source: MediaSource, _ track: MediaTrack, _ tint: String, _ area: CGSize) -> some View {
+        let art = min(area.height * 0.4, area.width * 0.4)
+        let lyricSize = max(min(area.height / 32, 24), 14)
+        let column = min(max(art * 1.6, 360), area.width * 0.8)
+        return ZStack(alignment: .bottom) {
+            AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], opacity: 0.45)
+                .frame(width: area.width, height: area.height * 0.38)
+            VStack(spacing: 12) {
+                ArtView(path: track.artworkPath, key: track.key, tint: tint, size: art) {
+                    store.request(BarRequest.mediaToggle)
+                }
+                trackText(track, tint, size: lyricSize, centered: true)
+                lyrics(source, track, tint, fontSize: lyricSize, height: lyricSize * 5.2, centered: true)
+                    .frame(width: column)
+                Scrubber(source: source, tint: tint).frame(width: min(column, 420))
+                Controls(source: source, tint: tint).frame(width: min(column, 320))
+            }
+            .frame(width: area.width, height: area.height)
+        }
+    }
+
+    private func compact(_ source: MediaSource, _ track: MediaTrack, _ tint: String, _ area: CGSize) -> some View {
+        let art = min(area.height * 0.42, area.width * 0.32)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 12) {
+                ArtView(path: track.artworkPath, key: track.key, tint: tint, size: art) {
+                    store.request(BarRequest.mediaToggle)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    trackText(track, tint, size: 14)
+                    lyrics(source, track, tint, fontSize: 13, height: nil, centered: false)
+                }
+                .frame(maxWidth: .infinity, maxHeight: art, alignment: .topLeading)
+            }
+            Scrubber(source: source, tint: tint)
+            Controls(source: source, tint: tint)
+            AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 8)
+                .frame(maxHeight: .infinity)
+        }
+        .padding(14)
+    }
+
+    // MARK: Pieces
+
+    private func trackText(_ track: MediaTrack, _ tint: String, size: CGFloat, centered: Bool = false) -> some View {
+        let t = store.theme
+        return VStack(alignment: centered ? .center : .leading, spacing: 2) {
+            Text(track.title).font(.custom(t.font, size: size + 2).bold()).lineLimit(2)
+            if !track.artist.isEmpty {
+                Text(track.artist).font(.custom(t.font, size: size)).foregroundStyle(Color(hex: tint)).lineLimit(1)
+            }
+            if !centered, !track.album.isEmpty {
+                Text(track.album).font(.custom(t.font, size: size - 2)).foregroundStyle(Color(hex: t.label).opacity(0.7)).lineLimit(1)
+            }
+        }
+        .multilineTextAlignment(centered ? .center : .leading)
+        .id(track.key)
+        .transition(.opacity)
+    }
+
+    @ViewBuilder
+    private func lyrics(_ source: MediaSource, _ track: MediaTrack, _ tint: String, fontSize: CGFloat, height: CGFloat?, centered: Bool) -> some View {
+        let t = store.theme
+        let lyrics = store.snapshot.lyrics.flatMap { $0.key == track.key ? $0 : nil }
+        if let lyrics, lyrics.instrumental {
+            Label("Instrumental", systemImage: "music.quarternote.3")
+                .font(.system(size: fontSize))
+                .foregroundStyle(Color(hex: t.label).opacity(0.7))
+                .frame(maxWidth: .infinity, maxHeight: height ?? .infinity, alignment: centered ? .center : .leading)
+        } else if let lyrics, !lyrics.lines.isEmpty {
+            LyricsView(lyrics: lyrics, source: source, tint: tint, fontSize: fontSize, height: height, centered: centered)
+        } else {
+            Color.clear.frame(maxWidth: .infinity, maxHeight: height ?? .infinity)
+        }
+    }
+}
+

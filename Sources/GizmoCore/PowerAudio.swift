@@ -171,11 +171,18 @@ public struct DisplaysStatus: Sendable, Equatable, Codable {
     public var nightShift: Bool?
     /// Night Shift warmth, 0...100.
     public var warmth: Int?
+    /// Built-in keyboard backlight, 0...100; nil without one.
+    public var keyboard: Int?
+    /// The keyboard backlight follows ambient light.
+    public var keyboardAuto: Bool?
 
-    public init(displays: [DisplayState], nightShift: Bool? = nil, warmth: Int? = nil) {
+    public init(displays: [DisplayState], nightShift: Bool? = nil, warmth: Int? = nil,
+                keyboard: Int? = nil, keyboardAuto: Bool? = nil) {
         self.displays = displays
         self.nightShift = nightShift
         self.warmth = warmth
+        self.keyboard = keyboard
+        self.keyboardAuto = keyboardAuto
     }
 
     /// What the bar shows: the main display's brightness.

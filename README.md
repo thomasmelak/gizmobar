@@ -158,6 +158,13 @@ the last 10 minutes (`[media] audio_sources = ["bundle.id"]` adds more).
 Lyrics come from [LRCLIB](https://lrclib.net), synced when it has timings
 (`[lyrics] enabled = false` to turn them off).
 
+The popover's header has two more buttons. Full screen shows art, lyrics,
+controls and the visualizer across the screen, side by side or centered
+(switch in the top left; Esc goes back). The window button pops Now Playing
+out into its own window: drag it by its header, resize it (small is a
+compact card, big is the full layout), and pin it to keep it above other
+windows on every Space. It reopens where you left it.
+
 ### Spotify
 
 Signing in adds the up-next queue beside the album art and your playlists
@@ -192,6 +199,11 @@ packs in order, then the fallback you pick.
 The custom pack is whichever pack `custom_pack` names (Custom Icons by
 default, then Tefer Line). Start your own with `gizmo icons init my-icons`,
 drop `<bundle-id>.svg` files into it, and the bar picks them up live, no reload.
+
+`"input"` in the layout shows the keyboard input language ("EN", "AM") when
+more than one is enabled: click for the next one, right-click for the list.
+The brightness popover has a keyboard backlight slider (with its automatic
+mode) on Macs that have one.
 
 ## Layout
 
