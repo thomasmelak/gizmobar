@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to create, for example v0.1.0"
+        description: "Release tag to create, for example v0.1.0 (a missing v is added)"
         required: true
 
 permissions:
@@ -29,6 +29,10 @@ jobs:
     env:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
+      - name: Normalize tag
+        # The cask downloads from v<version>, so a hand-run "0.2.2" becomes "v0.2.2".
+        run: |
+          case "$TAG" in v*) ;; *) echo "TAG=v$TAG" >> "$GITHUB_ENV" ;; esac
       - uses: actions/checkout@v4
       - name: Test
         run: swift test
@@ -96,6 +100,7 @@ jobs:
           sed -i '' -E \
             -e "s/^  version \".*\"/  version \"$VERSION\"/" \
             -e "s/^  sha256 \".*\"/  sha256 \"$SHA\"/" \
+            -e "s#^  url \".*/releases/download/.*/Gizmobar.zip\"#  url \"https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/Gizmobar.zip\"#" \
             Casks/gizmobar.rb
           if git diff --quiet; then
             echo "Cask already at $VERSION"
