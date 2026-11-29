@@ -185,8 +185,19 @@ struct SceneSlot: View {
         let o = SceneOptions.parse(options)
         let size = inPopover ? (o.popoverSize ?? max(o.size, 200)) : min(o.size, store.config.bar.height - 6)
         let clickable = onClick != nil || popover != nil || o.popoverSize != nil
-        content(o, size: size, orbit: inPopover || showing)
+        content(o, size: size, orbit: inPopover || showing, inPanel: inPopover)
             .frame(width: size, height: size)
+            // Inside a popover: a button to see it full screen.
+            .overlay(alignment: .topLeading) {
+                if inPopover {
+                    FullscreenButton { fill in
+                        LiveSceneFill(live: live, side: min(fill.width, fill.height)) { o, s in
+                            content(o, size: s, orbit: true, inPanel: true)
+                        }
+                    }
+                    .padding(4)
+                }
+            }
             // A scene with nothing to do on click (a globe inside a pill)
             // lets the click through to the pill.
             .allowsHitTesting(clickable || inPopover)
@@ -195,7 +206,11 @@ struct SceneSlot: View {
             // A model on its own floats without the popover's panel.
             .barPopover(id: "scene.\(plugin)", isPresented: $showing, chrome: popover != nil) {
                 LiveScenePopover(plugin: plugin, live: live) { o, s in
-                    content(o, size: s, orbit: o.orbit)
+                    content(o, size: s, orbit: o.orbit, inPanel: true)
+                } fullscreen: { fill in
+                    LiveSceneFill(live: live, side: min(fill.width, fill.height)) { o, s in
+                        content(o, size: s, orbit: true, inPanel: true)
+                    }
                 }
             }
             // The popover follows the plugin's latest render (caption, model
@@ -208,15 +223,17 @@ struct SceneSlot: View {
             }
     }
 
+    /// `inPanel`: drawn in a popover or full screen, where a click plays
+    /// the plugin's click (a wave) but never opens or closes the popover.
     @ViewBuilder
-    private func content(_ o: SceneOptions, size: CGFloat, orbit: Bool) -> some View {
+    private func content(_ o: SceneOptions, size: CGFloat, orbit: Bool, inPanel: Bool = false) -> some View {
         if o.builtin == "globe" {
             GlobeView(size: size, markers: o.markers, spin: o.spin, showLabels: size > 100, draggable: orbit)
-                .onTapGesture { clicked(nil, o) }
+                .onTapGesture { clicked(nil, o, inPanel: inPanel) }
         } else if let model = o.model, let dir = plugins.directories[plugin] {
             let url = model.hasPrefix("/") || model.hasPrefix("~") ? GizmoPaths.expand(model) : dir.appendingPathComponent(model)
             ModelSceneView(url: url, options: themed(o), orbit: orbit,
-                           onClick: { part in clicked(part, o) },
+                           onClick: { part in clicked(part, o, inPanel: inPanel) },
                            onLoaded: { clips in plugins.dispatch?(plugin, "scene.loaded", ["clips": .array(clips.map(JSONValue.string))]) },
                            command: plugins.sceneCommands[plugin])
         } else {
@@ -239,10 +256,10 @@ struct SceneSlot: View {
         return out
     }
 
-    private func clicked(_ part: String?, _ o: SceneOptions) {
+    private func clicked(_ part: String?, _ o: SceneOptions, inPanel: Bool = false) {
         plugins.dispatch?(plugin, "scene.click", part.map(JSONValue.string) ?? .null)
         if let onClick { plugins.invoke?(plugin, onClick, part.map(JSONValue.string) ?? .null) }
-        guard !inPopover else { return }
+        guard !inPopover, !inPanel else { return }
         if showing { showing = false; return }
         if let popover {
             Task {
@@ -275,10 +292,11 @@ private struct LivePopoverTree: View {
     }
 }
 
-private struct LiveScenePopover<Scene: View>: View {
+private struct LiveScenePopover<Scene: View, Full: View>: View {
     let plugin: String
     let live: LivePopover
     @ViewBuilder let scene: (SceneOptions, CGFloat) -> Scene
+    @ViewBuilder let fullscreen: (CGSize) -> Full
     @Environment(BarStore.self) private var store
 
     var body: some View {
@@ -291,6 +309,29 @@ private struct LiveScenePopover<Scene: View>: View {
                 if let c = o.caption {
                     SceneCaption(text: c).frame(width: s)
                 }
+            }
+            .overlay(alignment: .topLeading) {
+                FullscreenButton(title: nil, content: fullscreen)
+            }
+        }
+    }
+}
+
+/// A plugin's scene full screen: follows the plugin's latest render (clip,
+/// parts, caption) like the popover does.
+private struct LiveSceneFill<Scene: View>: View {
+    let live: LivePopover
+    let side: CGFloat
+    @ViewBuilder let scene: (SceneOptions, CGFloat) -> Scene
+
+    var body: some View {
+        let o = SceneOptions.parse(live.options)
+        let caption = o.caption.map { _ in CGFloat(56) } ?? 0
+        let s = max(side - caption, 100)
+        VStack(spacing: 12) {
+            scene(o, s).frame(width: s, height: s)
+            if let c = o.caption {
+                SceneCaption(text: c).frame(maxWidth: s)
             }
         }
     }

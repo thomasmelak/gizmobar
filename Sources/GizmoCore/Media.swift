@@ -32,7 +32,7 @@ public struct MediaSettings: Sendable, Equatable, Decodable {
     /// `bars` (flat cava bars) or `off`.
     public var visualizer: VisualizerStyle
 
-    public init(adapter: String? = nil, spectrum: Bool = true, bands: Int = 24, width: Double = 120,
+    public init(adapter: String? = nil, spectrum: Bool = true, bands: Int = 48, width: Double = 96,
                 visualizer: VisualizerStyle = .ridgeline, audioSources: [String] = []) {
         self.audioSources = audioSources
         self.adapter = adapter

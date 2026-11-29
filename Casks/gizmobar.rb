@@ -29,8 +29,8 @@ cask "gizmobar" do
   end
 
   caveats <<~EOS
-    Copy the example config into ~/.config/gizmobar (never overwrites):
-      gizmo config init
+    The first launch sets up the default config in ~/.config/gizmobar.
+    Open a new terminal window (or run `rehash` in zsh) to use `gizmo`.
   EOS
 
   uninstall quit: "io.thomasmelak.gizmobar"

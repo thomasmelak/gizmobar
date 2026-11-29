@@ -1,7 +1,7 @@
 # ~/.config/gizmobar/config.toml
 # Every key is optional. `gizmo reload` applies changes.
 
-theme = "gizmo"
+theme = "gruvbox-dark"
 launch_at_login = false
 
 [bar]
@@ -15,8 +15,9 @@ autohide = "fullscreen"  # never | fullscreen | always: slides away, back when t
 [layout]
 left = ["logo", "workspaces"]
 center = ["front_app"]
-# Plugins and "globe" go in any list too, e.g. "status-pet", "uptime-globe".
-right = ["now_playing", "network", "system", "battery", "brightness", "volume", "theme", "clock"]
+# Plugins and "globe" go in any list too. "status-pet" is USB, the flash
+# drive pet; "uptime-globe" pins site checks on a dot globe.
+right = ["now_playing", "network", "system", "battery", "brightness", "volume", "theme", "clock", "status-pet", "uptime-globe"]
 
 [logo]
 # image = "~/.config/gizmobar/logo.svg"   # default: the Gizmobar app icon
@@ -72,10 +73,10 @@ debug_fallbacks = false
 [media]
 # adapter = "~/.local/share/mediaremote-adapter"   # your own build; Gizmobar.app ships one
 spectrum = true        # live audio from Core Audio taps; false = animated
-bands = 24
+bands = 48
 visualizer = "ridgeline"  # ridgeline | bars | off
 # audio_sources = ["com.example.app"]  # more sound sources besides players, calls and browsers
-width = 120
+width = 96
 
 [lyrics]
 enabled = true         # from lrclib.net (sends title, artist, album and length)
@@ -85,6 +86,9 @@ enabled = true         # from lrclib.net (sends title, artist, album and length)
 #                      # http://127.0.0.1:43821/callback; adds the up-next queue
 #                      # and your playlists to the Now Playing popover
 # port = 43821
+
+[plugins.status-pet]
+charging = true        # sits with a cable while charging; false turns that off
 
 # [plugins.uptime-globe]
 # every = 60

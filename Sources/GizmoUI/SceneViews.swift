@@ -115,6 +115,9 @@ struct GlobeWidget: View {
             VStack(alignment: .leading, spacing: 8) {
                 PopupHeader(icon: "globe", title: "World")
                 GlobeView(size: 240, markers: markers, spin: 0, showLabels: true, draggable: true)
+                    .fullscreenable(title: "World") { fill in
+                        GlobeView(size: min(fill.width, fill.height), markers: markers, spin: 0, showLabels: true, draggable: true)
+                    }
             }
         }
     }
@@ -174,6 +177,9 @@ final class ModelSceneHost: NSView {
     private var orbit = false
     private var yawOffset: Float = 0
     private var dragStartX: CGFloat?
+    /// How far the pointer moved since mouse down: a drag (orbiting) is
+    /// not a click, so letting go doesn't wave or close the popover.
+    private var dragDistance: CGFloat = 0
     private var timer: Timer?
     private var clipTime: Float = 0
     private var currentClip: String?
@@ -368,10 +374,12 @@ final class ModelSceneHost: NSView {
 
     override func mouseDown(with event: NSEvent) {
         dragStartX = orbit ? event.locationInWindow.x : nil
+        dragDistance = 0
         wake()
     }
 
     override func mouseDragged(with event: NSEvent) {
+        dragDistance += abs(event.deltaX) + abs(event.deltaY)
         guard orbit, let start = dragStartX else { return }
         yawOffset -= Float(event.locationInWindow.x - start) * 0.8
         dragStartX = event.locationInWindow.x
@@ -381,6 +389,7 @@ final class ModelSceneHost: NSView {
 
     override func mouseUp(with event: NSEvent) {
         dragStartX = nil
+        if dragDistance > 4 { wake(); return }
         guard let arView, let scene else { onClick?(nil); return }
         if arView.superview == nil { addSubview(arView); arView.frame = bounds }
         let hit = arView.entity(at: arView.convert(event.locationInWindow, from: nil))
@@ -391,4 +400,9 @@ final class ModelSceneHost: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         frame.contains(point) ? self : nil
     }
+
+    // The first click in a panel that isn't key still starts a drag, and
+    // dragging the model never drags its window.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
 }
