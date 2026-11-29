@@ -12,7 +12,9 @@ import Testing
     @Test func emptyConfigUsesDefaults() throws {
         let c = try GizmoConfig.parse("")
         #expect(c == GizmoConfig())
-        #expect(c.theme == "gizmo")
+        #expect(c.theme == "gruvbox-dark")
+        #expect(c.layout.right.contains("status-pet"))
+        #expect(c.media.bands == 48)
         #expect(c.layout.left == ["logo", "workspaces"])
         #expect(c.logo.image == nil)
         #expect(c.logo.size == 24)
@@ -838,5 +840,38 @@ struct AutoHideTests {
         #expect(hub.sources(within: 300, at: t0.addingTimeInterval(400)).isEmpty)
         hub.remove(source: "loud")
         #expect(hub.source("loud") == nil)
+    }
+}
+
+@Suite("ConfigSeeder")
+struct ConfigSeederTests {
+    func tempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("gizmo-seed-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test func seedsFreshInstallOnce() throws {
+        let src = try tempDir(), dest = try tempDir().appendingPathComponent("gizmobar")
+        try FileManager.default.createDirectory(at: src.appendingPathComponent("plugins/status-pet"), withIntermediateDirectories: true)
+        try "theme = \"gruvbox-dark\"\n".write(to: src.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
+        try "{}".write(to: src.appendingPathComponent("plugins/status-pet/plugin.json"), atomically: true, encoding: .utf8)
+
+        let first = ConfigSeeder.seedIfNeeded(from: src, configFile: dest.appendingPathComponent("config.toml"))
+        #expect(first?.copied == 2)
+        #expect(FileManager.default.fileExists(atPath: dest.appendingPathComponent("plugins/status-pet/plugin.json").path))
+
+        // A config is there now: never seeds again, never overwrites.
+        try "theme = \"nord\"\n".write(to: dest.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
+        #expect(ConfigSeeder.seedIfNeeded(from: src, configFile: dest.appendingPathComponent("config.toml")) == nil)
+        #expect(try String(contentsOf: dest.appendingPathComponent("config.toml"), encoding: .utf8).contains("nord"))
+    }
+
+    @Test func shippedExampleParses() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("examples/gizmobar/config.toml")
+        let c = try GizmoConfig.parse(String(contentsOf: url, encoding: .utf8))
+        #expect(c.theme == "gruvbox-dark")
+        #expect(c.layout.right.contains("status-pet"))
     }
 }

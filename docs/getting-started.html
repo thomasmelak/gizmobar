@@ -56,8 +56,7 @@
         <li><p>Open the DMG and drag <strong>Gizmobar</strong> onto the <strong>Applications</strong> folder.</p></li>
         <li><p>Open Gizmobar from Applications. The first time, macOS will block it because the app isn't notarized; see <a href="#first-open">Opening it the first time</a> below.</p></li>
         <li>
-          <p>The first launch links <code>gizmo</code> into <code>~/.local/bin</code>. Copy the example config into <code>~/.config/gizmobar</code> (it never overwrites):</p>
-          <div class="code"><pre><span class="p">$ </span>~/.local/bin/gizmo config init</pre><button class="copy">Copy</button></div>
+          <p>The first launch puts <code>gizmo</code> on your <code>PATH</code> and sets up the default config in <code>~/.config/gizmobar</code>, with USB the status pet on the bar. Open a new Terminal window to use <code>gizmo</code>.</p>
         </li>
       </ol>
     </div>
@@ -72,9 +71,8 @@
         </li>
         <li><p>Current Homebrew refuses casks from a tap you haven't trusted, hence <code>brew trust</code>. If your Homebrew says the command doesn't exist, it's older and you can skip that line. Homebrew clears the quarantine flag, puts <code>gizmo</code> on your <code>PATH</code> and starts the bar, so there's no security prompt.</p></li>
         <li>
-          <p>Copy the example config, and update later with <code>brew upgrade</code>:</p>
-          <div class="code"><pre><span class="p">$ </span>gizmo config init
-<span class="p">$ </span>brew upgrade --cask gizmobar</pre><button class="copy">Copy</button></div>
+          <p>The first launch sets up the default config, with USB the status pet on the bar. Update later with <code>brew upgrade</code>:</p>
+          <div class="code"><pre><span class="p">$ </span>brew upgrade --cask gizmobar</pre><button class="copy">Copy</button></div>
         </li>
       </ol>
     </div>
@@ -85,7 +83,7 @@
           <p>Paste this into Terminal:</p>
           <div class="code"><pre><span class="p">$ </span>curl -fsSL https://raw.githubusercontent.com/thomasmelak/gizmobar/main/install.sh | bash</pre><button class="copy">Copy</button></div>
         </li>
-        <li><p>The script downloads the latest release into <code>/Applications</code>, clears the quarantine flag, links <code>gizmo</code> into <code>~/.local/bin</code>, copies the example config and starts the bar. Nothing is built on your Mac and you don't need Xcode.</p></li>
+        <li><p>The script downloads the latest release into <code>/Applications</code>, clears the quarantine flag, puts <code>gizmo</code> on your <code>PATH</code> and starts the bar, which sets up the default config. Nothing is built on your Mac and you don't need Xcode.</p></li>
       </ol>
     </div>
 

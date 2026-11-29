@@ -196,6 +196,9 @@ struct NowPlayingPopover: View {
                         .frame(width: Self.left)
                         AudioVisualizer(source: source.id, playing: source.isActive, colors: [t.accent], cornerRadius: 10)
                             .frame(width: Self.right, height: 180)
+                            .fullscreenable(title: source.name) { _ in
+                                AudioVisualizer(source: source.id, playing: source.isActive, colors: [t.accent], cornerRadius: 16)
+                            }
                     }
                 }
             }
@@ -261,6 +264,9 @@ private struct MediaPane: View {
                 }
                 AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 10)
                     .frame(minHeight: 88, maxHeight: .infinity)
+                    .fullscreenable(title: track.artist.isEmpty ? track.title : "\(track.title) · \(track.artist)") { _ in
+                        AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 16)
+                    }
                 if spotify && !sp.signedIn {
                     SpotifySignIn()
                 }

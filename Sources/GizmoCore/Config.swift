@@ -20,7 +20,7 @@ public struct GizmoConfig: Sendable, Equatable, Decodable {
 
     public init(
         bar: BarSettings = .init(),
-        theme: String = "gizmo",
+        theme: String = "gruvbox-dark",
         layout: Layout = .init(),
         icons: IconSettings = .init(),
         aerospace: AeroSpaceSettings = .init(),
@@ -136,7 +136,7 @@ public struct Layout: Sendable, Equatable, Decodable {
     /// Every widget id in the layout.
     public var all: [String] { left + center + right }
 
-    public init(left: [String] = ["logo", "workspaces"], center: [String] = ["front_app"], right: [String] = ["now_playing", "network", "system", "battery", "brightness", "volume", "theme", "clock"]) {
+    public init(left: [String] = ["logo", "workspaces"], center: [String] = ["front_app"], right: [String] = ["now_playing", "network", "system", "battery", "brightness", "volume", "theme", "clock", "status-pet", "uptime-globe"]) {
         self.left = left
         self.center = center
         self.right = right

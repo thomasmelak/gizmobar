@@ -30,6 +30,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         CLILink.ensure()
+        // A fresh install starts with the shipped config and plugins.
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            ConfigSeeder.seedIfNeeded(from: ConfigSeeder.bundledExamples(in: Bundle.main.bundleURL.appendingPathComponent("Contents")))
+        }
         BackgroundCursor.enable()
         let config = loadConfig()
         store = BarStore(config: config, theme: Theme.load(named: config.theme), icons: makeResolver(config))

@@ -47,7 +47,7 @@ final class PopoverController {
                 }
             }
             .overlay { if chrome { shape.strokeBorder(Color(hex: t.popupBorder).opacity(0.6), lineWidth: 1) } }
-            .modifier(CornerPin())
+            .modifier(CornerPin(backed: !chrome))
             .font(.custom(t.font, size: t.fontSize))
             .foregroundStyle(Color(hex: t.label))
             .environment(store)
@@ -144,6 +144,10 @@ final class PopoverPanel: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         acceptsMouseMovedEvents = true
+        // Set explicitly so the see-through parts of a popover (a floating
+        // model, the gap around the pin) catch clicks instead of passing
+        // them to the app behind, which would close the popover mid-drag.
+        ignoresMouseEvents = false
     }
 
     override var canBecomeKey: Bool { false }
@@ -212,13 +216,27 @@ struct HeaderPinKey: PreferenceKey {
 
 /// Keeps the open popover up when you click elsewhere.
 struct PinButton: View {
+    /// A round solid backing and a bigger target, for popovers without
+    /// their own panel (a floating model) where the bare glyph is hard to
+    /// see and to hit.
+    var backed = false
     @Environment(PopoverPin.self) private var pin
     @Environment(BarStore.self) private var store
     @State private var hovering = false
 
     var body: some View {
+        if backed {
+            ChromeButton(icon: pin.pinned ? "pin.fill" : "pin", help: pin.pinned ? "Unpin" : "Pin open", active: pin.pinned) {
+                pin.pinned.toggle()
+            }
+        } else {
+            glyph
+        }
+    }
+
+    private var glyph: some View {
         let t = store.theme
-        Image(systemName: pin.pinned ? "pin.fill" : "pin")
+        return Image(systemName: pin.pinned ? "pin.fill" : "pin")
             .font(.system(size: 10, weight: .medium))
             .rotationEffect(.degrees(pin.pinned ? 0 : 45))
             .foregroundStyle(Color(hex: pin.pinned ? t.accent : t.label).opacity(pin.pinned || hovering ? 1 : 0.45))
@@ -232,13 +250,14 @@ struct PinButton: View {
 
 /// A pin in the corner for popovers without a header.
 private struct CornerPin: ViewModifier {
+    var backed = false
     @State private var headerHasPin = false
 
     func body(content: Content) -> some View {
         content
             .onPreferenceChange(HeaderPinKey.self) { headerHasPin = $0 }
             .overlay(alignment: .topTrailing) {
-                if !headerHasPin { PinButton().padding(2) }
+                if !headerHasPin { PinButton(backed: backed).padding(backed ? 6 : 2) }
             }
     }
 }

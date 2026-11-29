@@ -45,15 +45,16 @@ with `brew upgrade --cask gizmobar`.
 curl -fsSL https://raw.githubusercontent.com/thomasmelak/gizmobar/main/install.sh | bash
 ```
 
-The installer downloads the latest release into `/Applications`, links `gizmo` into
-`~/.local/bin`, copies the example config and starts the bar. Nothing is built locally, so no
+The installer downloads the latest release into `/Applications`, links `gizmo` into Homebrew's
+`bin` (or `/usr/local/bin`, else `~/.local/bin`, added to your shell's PATH) and starts the bar. Nothing is built locally, so no
 Xcode is needed.
 
 **From source** (developers only): see [Build from source](#build-from-source) below.
 
-After a DMG or Homebrew install, `gizmo config init` copies the example config into
-`~/.config/gizmobar` (it never overwrites). A DMG install links `gizmo` into `~/.local/bin`
-the first time the app starts.
+The first launch sets up the default config in `~/.config/gizmobar` when there is none yet:
+the Gruvbox Dark theme, USB the status pet and the uptime globe on the bar, and the example
+plugins. `gizmo config init` adds any missing example files later (it never overwrites). A DMG
+install puts `gizmo` on the PATH the first time the app starts.
 
 ## Uninstall
 
@@ -115,6 +116,10 @@ still model is swapped for a snapshot, so it costs nothing at rest. There
 is a dot globe too: add `"globe"` to your layout, or use `ui.globe` with
 your own markers. See the `status-pet` and `uptime-globe` examples and
 [docs/plugins.md](docs/plugins.md#3d-scenes).
+
+Every popup with 3D content (a model, the globe, the audio visualizer) has a
+full screen button in its top-left corner; Esc or the button in the top
+right goes back.
 
 ## AeroSpace
 

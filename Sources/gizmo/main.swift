@@ -19,31 +19,14 @@ let version: String = {
 
 /// Copies the bundled example config into the config dir, never overwriting.
 func initConfig() {
-    guard let source = appContents?.appendingPathComponent("Resources/examples/gizmobar", isDirectory: true),
-          FileManager.default.fileExists(atPath: source.path) else {
+    guard let contents = appContents,
+          FileManager.default.fileExists(atPath: ConfigSeeder.bundledExamples(in: contents).path) else {
         fail("gizmo: no bundled example config found; from a source checkout run `make config`")
     }
-    let fm = FileManager.default
-    let dest = GizmoPaths.configDir
-    var copied = 0, kept = 0
     do {
-        try fm.createDirectory(at: dest, withIntermediateDirectories: true)
-        for rel in try fm.subpathsOfDirectory(atPath: source.path).sorted() {
-            let item = source.appendingPathComponent(rel)
-            let target = dest.appendingPathComponent(rel)
-            var isDir: ObjCBool = false
-            _ = fm.fileExists(atPath: item.path, isDirectory: &isDir)
-            if isDir.boolValue {
-                try fm.createDirectory(at: target, withIntermediateDirectories: true)
-            } else if fm.fileExists(atPath: target.path) {
-                kept += 1
-            } else {
-                try fm.copyItem(at: item, to: target)
-                copied += 1
-            }
-        }
+        let r = try ConfigSeeder.seed(from: ConfigSeeder.bundledExamples(in: contents))
+        print("\(GizmoPaths.configDir.path): copied \(r.copied) files, kept \(r.kept) existing")
     } catch { fail("gizmo: \(error)") }
-    print("\(dest.path): copied \(copied) files, kept \(kept) existing")
 }
 
 let usage = """
