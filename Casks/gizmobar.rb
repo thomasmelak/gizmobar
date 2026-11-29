@@ -1,8 +1,8 @@
 cask "gizmobar" do
-  version "0.2.0"
-  sha256 "3d04b2f962a2e2b74e8a20fd85f38ddb4695c065d067d297851a8eda7c779f66"
+  version "0.2.2"
+  sha256 "0b204f25b063a63afa3f5132d985591ddb5275dbe3220382cae0d31adce708e6"
 
-  url "https://github.com/thomasmelak/gizmobar/releases/download/v#{version}/Gizmobar.zip"
+  url "https://github.com/thomasmelak/gizmobar/releases/download/0.2.2/Gizmobar.zip"
   name "Gizmobar"
   desc "Native status bar with AeroSpace workspaces, plugins and 3D models"
   homepage "https://thomasmelak.github.io/gizmobar/"
