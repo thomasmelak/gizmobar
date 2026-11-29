@@ -17,7 +17,8 @@ public actor InputSourceProvider: Provider {
         self.bus = bus
         await publish()
         let center = DistributedNotificationCenter.default()
-        for name in [kTISNotifySelectedKeyboardInputSourceChanged, kTISNotifyEnabledKeyboardInputSourcesChanged] {
+        let names: [CFString?] = [kTISNotifySelectedKeyboardInputSourceChanged, kTISNotifyEnabledKeyboardInputSourcesChanged]
+        for case let name? in names {
             tokens.append(center.addObserver(forName: Notification.Name(name as String), object: nil, queue: nil) { [weak self] _ in
                 Task { await self?.publish() }
             })
