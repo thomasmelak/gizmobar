@@ -220,8 +220,10 @@ final class VisualizerRenderer {
     }
 
     static let points = 64
-    /// New ridges per second, whatever the frame rate.
-    static let rowRate: Double = 30
+    /// Seconds a ridge takes to travel from the back to the front, whatever
+    /// the frame rate or row count. Short, so what reaches the front is
+    /// close to what you're hearing.
+    static let travel: Double = 0.35
 
     private let device: MTLDevice
     private let queue: MTLCommandQueue
@@ -293,11 +295,22 @@ final class VisualizerRenderer {
         // the live bars in between.
         rowClock += dt
         let ridge = Self.mirrored(Monstercat.apply(bars), points: p)
-        if rowClock >= 1 / Self.rowRate {
-            rowClock = rowClock.truncatingRemainder(dividingBy: 1 / Self.rowRate)
-            head = (head + rows - 1) % rows
+        let interval = Self.travel / Double(rows)
+        // Faster than the frame rate: push several rows per frame, eased from
+        // the last ridge to this one so they don't repeat.
+        let steps = min(Int(rowClock / interval), rows)
+        if steps > 0 {
+            rowClock -= Double(steps) * interval
+            if rowClock > interval { rowClock = 0 }
+            let last = Array(history[head * p..<(head + 1) * p])
+            for k in 1...steps {
+                head = (head + rows - 1) % rows
+                let t = Float(k) / Float(steps)
+                history.replaceSubrange(head * p..<(head + 1) * p, with: zip(last, ridge).map { $0 + ($1 - $0) * t })
+            }
+        } else {
+            history.replaceSubrange(head * p..<(head + 1) * p, with: ridge)
         }
-        history.replaceSubrange(head * p..<(head + 1) * p, with: ridge)
         guard buffers.count == 3 else { return }
         let buf = buffers[frame % 3]
         frame += 1
