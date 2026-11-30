@@ -150,7 +150,9 @@ public actor SpotifyProvider: Provider {
     public func logout() async {
         tokenFile.delete()
         token = nil
+        let pinned = status.pinned
         status = SpotifyStatus(configured: settings.isConfigured)
+        status.pinned = pinned
         await media?.setUpNext(Self.spotifyApp, nil)
         await publish()
     }
@@ -287,8 +289,15 @@ public actor SpotifyProvider: Provider {
         if let me = await api("/me") as? [String: Any] {
             status.user = me["display_name"] as? String ?? me["id"] as? String
         }
-        guard let page = await api("/me/playlists?limit=30") as? [String: Any],
-              let items = page["items"] as? [[String: Any]] else { return }
+        // Every playlist you own or follow, a page of 50 at a time.
+        var items: [[String: Any]] = []
+        while items.count < 500 {
+            guard let page = await api("/me/playlists?limit=50&offset=\(items.count)") as? [String: Any],
+                  let batch = page["items"] as? [[String: Any]] else { break }
+            items += batch
+            if batch.count < 50 || page["next"] is NSNull || page["next"] == nil { break }
+        }
+        guard !items.isEmpty else { return }
         var playlists: [PlaylistRef] = []
         for item in items {
             guard let name = item["name"] as? String, let uri = item["uri"] as? String else { continue }
@@ -322,17 +331,32 @@ public actor SpotifyProvider: Provider {
         guard let q = await api("/me/player/queue") as? [String: Any],
               let items = q["queue"] as? [[String: Any]] else { return }
         var cards: [TrackCard] = []
-        for item in items.prefix(3) {
+        for (i, item) in items.prefix(20).enumerated() {
             guard let title = item["name"] as? String else { continue }
             let uri = item["uri"] as? String
             let artist = (item["artists"] as? [[String: Any]])?.compactMap { $0["name"] as? String }.joined(separator: ", ")
                 ?? ((item["show"] as? [String: Any])?["name"] as? String) ?? ""
             let images = (item["album"] as? [String: Any])?["images"] ?? item["images"]
-            let file = await Self.cacheImage(Self.image(images, near: 300), key: uri ?? title)
+            // Big art for the carousel's neighbors; thumbnails for the list.
+            let file = await Self.cacheImage(Self.image(images, near: i < 3 ? 300 : 64), key: uri ?? title)
             cards.append(TrackCard(title: title, artist: artist, artworkPath: file?.path,
-                                   artColor: file.flatMap { MediaProvider.colors(of: $0).first }, uri: uri))
+                                   artColor: i < 3 ? file.flatMap { MediaProvider.colors(of: $0).first } : nil, uri: uri))
         }
-        await media?.setUpNext(Self.spotifyApp, cards)
+        await media?.setUpNext(Self.spotifyApp, Array(cards.prefix(3)))
+        if status.queue != cards {
+            status.queue = cards
+            await publish()
+        }
+    }
+
+    /// Skips ahead to the queue's `index`th track (0 is the next one), so the
+    /// playlist or album keeps playing after it. Works without Premium.
+    public func skip(to index: Int) async {
+        guard index >= 0, index < 50 else { return }
+        let script = "tell application \"Spotify\"\nrepeat \(index + 1) times\nnext track\nend repeat\nend tell"
+        _ = try? await Command.run("/usr/bin/osascript", ["-e", script])
+        try? await Task.sleep(for: .milliseconds(800))
+        await refreshQueue()
     }
 
     // MARK: Helpers

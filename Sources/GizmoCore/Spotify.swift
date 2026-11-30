@@ -107,6 +107,8 @@ public struct SpotifyStatus: Sendable, Equatable, Codable {
     public var playlists: [PlaylistRef]
     /// `[spotify] pins`, resolved to names and covers. No sign-in needed.
     public var pinned: [PlaylistRef] = []
+    /// What plays next in Spotify (signed in).
+    public var queue: [TrackCard] = []
     public var error: String?
 
     public init(configured: Bool = false, signedIn: Bool = false, signingIn: Bool = false,

@@ -246,7 +246,7 @@ private struct MediaPane: View {
     @State private var tab: Tab = .lyrics
     @AppStorage(LyricsToggle.key) private var showLyrics = true
 
-    enum Tab { case lyrics, playlists }
+    enum Tab { case lyrics, playlists, queue }
 
     var body: some View {
         let t = store.theme
@@ -256,7 +256,19 @@ private struct MediaPane: View {
         let isSpotify = source.id == "com.spotify.client"
         // Playlists: yours once signed in, plus `[spotify] pins` without.
         let hasPlaylists = isSpotify && (sp.signedIn || !sp.pinned.isEmpty)
-        let showPlaylists = hasPlaylists && tab == .playlists
+        // What plays next, once signed in.
+        let hasQueue = isSpotify && sp.signedIn
+        // A tab that isn't there opens the first one that is.
+        let open: Tab = {
+            switch tab {
+            case .lyrics where showLyrics: return .lyrics
+            case .playlists where hasPlaylists: return .playlists
+            case .queue where hasQueue: return .queue
+            default: return showLyrics ? .lyrics : hasPlaylists ? .playlists : .queue
+            }
+        }()
+        let showPlaylists = hasPlaylists && open == .playlists
+        let showQueue = hasQueue && open == .queue
         HStack(alignment: .top, spacing: NowPlayingPopover.gap) {
             VStack(alignment: .leading, spacing: 10) {
                 // Neighbors only when the player shares its real queue;
@@ -284,11 +296,13 @@ private struct MediaPane: View {
             .frame(width: NowPlayingPopover.left)
 
             VStack(alignment: .leading, spacing: 10) {
-                if hasPlaylists {
-                    PaneTabs(tab: $tab, tint: tint, user: sp.user)
+                if hasPlaylists || hasQueue {
+                    PaneTabs(tab: $tab, open: open, tint: tint, user: sp.user, playlists: hasPlaylists, queue: hasQueue)
                 }
                 if showPlaylists {
                     PlaylistList(tint: tint)
+                } else if showQueue {
+                    QueueList(tint: tint)
                 } else if !showLyrics {
                     EmptyView()
                 } else if let lyrics, lyrics.instrumental {
@@ -317,17 +331,22 @@ private struct MediaPane: View {
 /// Lyrics or playlists, for a signed-in Spotify.
 private struct PaneTabs: View {
     @Binding var tab: MediaPane.Tab
+    /// The tab showing (the chosen one, or the first available).
+    let open: MediaPane.Tab
     let tint: String
     let user: String?
+    var playlists = true
+    var queue = false
     @Environment(BarStore.self) private var store
     @AppStorage(LyricsToggle.key) private var showLyrics = true
 
     var body: some View {
         let t = store.theme
         HStack(spacing: 6) {
-            // Lyrics off: no Lyrics tab; Playlists toggles back to the visualizer.
+            // Lyrics off: no Lyrics tab.
             if showLyrics { button("Lyrics", .lyrics, t) }
-            button("Playlists", .playlists, t)
+            if playlists { button("Playlists", .playlists, t) }
+            if queue { button("Queue", .queue, t) }
             Spacer(minLength: 6)
             if let user {
                 Text(user).font(.system(size: 10)).foregroundStyle(Color(hex: t.label).opacity(0.6)).lineLimit(1)
@@ -336,16 +355,15 @@ private struct PaneTabs: View {
     }
 
     private func button(_ title: String, _ value: MediaPane.Tab, _ t: Theme) -> some View {
-        let on = tab == value
+        let on = open == value
         return Text(title)
             .font(.system(size: 11, weight: on ? .semibold : .regular))
             .foregroundStyle(Color(hex: on ? tint : t.label).opacity(on ? 1 : 0.7))
             .padding(.horizontal, 10).padding(.vertical, 3)
             .background(Capsule().fill(Color(hex: tint).opacity(on ? 0.18 : 0)))
             .barAction {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    tab = !showLyrics && on ? .lyrics : value
-                }
+                withAnimation(.easeInOut(duration: 0.2)) { tab = value }
+                if value == .queue { store.request(BarRequest.spotifyQueue) }
             }
     }
 }
@@ -518,6 +536,62 @@ extension PlaylistList {
         Text(text).font(.system(size: 10, weight: .semibold))
             .foregroundStyle(Color(hex: t.label).opacity(0.5))
             .padding(.top, 2)
+    }
+}
+
+/// Spotify's queue: what plays next. Click a track to skip ahead to it;
+/// the playlist or album carries on after it.
+private struct QueueList: View {
+    let tint: String
+    @Environment(BarStore.self) private var store
+
+    var body: some View {
+        let t = store.theme
+        let queue = store.snapshot.spotify.queue
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 4) {
+                if queue.isEmpty {
+                    Text("Nothing queued").foregroundStyle(Color(hex: t.label).opacity(0.6))
+                }
+                ForEach(Array(queue.enumerated()), id: \.offset) { i, card in
+                    QueueRow(card: card, tint: tint) { store.request(BarRequest.spotifySkip(to: i)) }
+                }
+            }
+        }
+        .frame(height: 200)
+    }
+}
+
+private struct QueueRow: View {
+    let card: TrackCard
+    let tint: String
+    let action: @MainActor () -> Void
+    @Environment(BarStore.self) private var store
+    @State private var hovering = false
+
+    var body: some View {
+        let t = store.theme
+        HStack(spacing: 8) {
+            Group {
+                if let path = card.artworkPath, let image = ArtImages.image(path) {
+                    Image(nsImage: image).resizable().scaledToFill()
+                } else {
+                    Image(systemName: "music.note").foregroundStyle(Color(hex: tint))
+                }
+            }
+            .frame(width: 24, height: 24)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            VStack(alignment: .leading, spacing: 0) {
+                Text(card.title).lineLimit(1).foregroundStyle(Color(hex: hovering ? tint : t.label))
+                if !card.artist.isEmpty {
+                    Text(card.artist).font(.system(size: 10)).lineLimit(1)
+                        .foregroundStyle(Color(hex: t.label).opacity(0.6))
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(height: 30)
+        .barAction(onHover: { hovering = $0 }, action)
     }
 }
 

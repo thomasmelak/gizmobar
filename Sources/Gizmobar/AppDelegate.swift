@@ -178,6 +178,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case BarRequest.spotifyLogin: await spotify.login()
             case BarRequest.spotifyLogout: await spotify.logout()
             case "spotify.play": if let uri = arg { await spotify.play(uri) }
+            case BarRequest.spotifyQueue: await spotify.refreshQueue()
+            case "spotify.skip": if let i = arg.flatMap(Int.init) { await spotify.skip(to: i) }
             case BarRequest.refreshDisplays: await displays.refresh()
             case BarRequest.toggleNightShift: await displays.toggleNightShift()
             case "displays.brightness":
