@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pluginLog: [String] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        ChildProcesses.shared.handleTerminationSignals()
         CLILink.ensure()
         // A fresh install starts with the shipped config and plugins.
         if Bundle.main.bundleURL.pathExtension == "app" {
@@ -212,6 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        ChildProcesses.shared.terminateAll()
         server?.stop()
         watcher?.stop()
     }

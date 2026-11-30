@@ -247,8 +247,11 @@ public actor MediaProvider: Provider {
                 Task { await self?.adapterLine(line) }
             }
         }
+        ChildProcesses.reapOrphans(matching: "mediaremote-adapter.pl \(paths.framework)")
+        p.terminationHandler = { ChildProcesses.shared.remove($0.processIdentifier) }
         do {
             try p.run()
+            ChildProcesses.shared.add(p.processIdentifier)
             adapter = p
         } catch {
             NSLog("gizmobar: mediaremote-adapter: \(error)")
