@@ -289,7 +289,8 @@ final class VisualizerRenderer {
             let len = history.count * MemoryLayout<Float>.stride
             buffers = (0..<3).compactMap { _ in device.makeBuffer(length: len, options: .storageModeShared) }
         }
-        // Push a new ridge at a steady rate; ease the front one in between.
+        // Push a new ridge at a steady rate; the newest (at the back) follows
+        // the live bars in between.
         rowClock += dt
         let ridge = Self.mirrored(Monstercat.apply(bars), points: p)
         if rowClock >= 1 / Self.rowRate {
@@ -478,8 +479,10 @@ final class VisualizerRenderer {
         return t < 0.5 ? mix(u.c0.rgb, u.c1.rgb, t * 2.0) : mix(u.c1.rgb, u.c2.rgb, t * 2.0 - 1.0);
     }
 
+    // Row 0 is the front. The newest ridge rises at the back and each one
+    // travels toward the viewer as it ages, like terrain passing beneath.
     static float3 ridgePoint(constant Uniforms& u, const device float* h, uint row, uint p) {
-        uint slot = (u.head + row) % u.rows;
+        uint slot = (u.head + (u.rows - 1u - row)) % u.rows;
         float x = (float(p) / float(u.points - 1) - 0.5) * u.width;
         return float3(x, h[slot * u.points + p] * u.height, -float(row) * u.gap);
     }
