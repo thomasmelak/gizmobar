@@ -1121,7 +1121,10 @@ struct NowPlayingStage: View {
         let art = min(area.height * 0.4, area.width * 0.4)
         let lyricSize = max(min(area.height / 32, 24), 14)
         let column = min(max(art * 1.6, 360), area.width * 0.8)
-        return ZStack(alignment: .bottom) {
+        if !showLyrics {
+            return AnyView(stageWide(source, track, tint, area, textSize: lyricSize))
+        }
+        return AnyView(ZStack(alignment: .bottom) {
             AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint],
                             opacity: showLyrics ? 0.45 : 0.75)
                 .frame(width: area.width, height: area.height * (showLyrics ? 0.38 : 0.65))
@@ -1139,7 +1142,38 @@ struct NowPlayingStage: View {
                 TrackExtras(source: source, track: track, tint: tint).frame(width: min(column, 320))
             }
             .frame(width: area.width, height: area.height)
+        })
+    }
+
+    /// Stage layout with lyrics hidden: art and controls sit side by side in the
+    /// top band, and the visualizer gets the rest of the window below them, so
+    /// nothing is drawn over the terrain.
+    private func stageWide(_ source: MediaSource, _ track: MediaTrack, _ tint: String, _ area: CGSize,
+                           textSize: CGFloat) -> some View {
+        let pad = max(min(area.width, area.height) * 0.05, 20)
+        let band = max(min(area.height * 0.4, 300), 200)
+        let art = max(min(band - pad, area.width * 0.3), 90)
+        let column = min(max(area.width - art - pad * 3, 240), 420)
+        return VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: pad) {
+                ArtView(path: track.artworkPath, key: track.key, tint: tint, size: art) {
+                    store.request(BarRequest.mediaToggle)
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    trackText(track, tint, size: textSize, centered: false)
+                    Scrubber(source: source, tint: tint)
+                    Controls(source: source, tint: tint).frame(maxWidth: 320)
+                    TrackExtras(source: source, track: track, tint: tint).frame(maxWidth: 320)
+                }
+                .frame(width: column, alignment: .leading)
+            }
+            .padding(.horizontal, pad)
+            .frame(width: area.width, height: band)
+            AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint],
+                            opacity: 0.8)
+                .frame(width: area.width, height: max(area.height - band, 0))
         }
+        .frame(width: area.width, height: area.height)
     }
 
     private func compact(_ source: MediaSource, _ track: MediaTrack, _ tint: String, _ area: CGSize) -> some View {
