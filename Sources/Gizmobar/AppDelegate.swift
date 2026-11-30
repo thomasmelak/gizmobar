@@ -120,6 +120,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case BarRequest.refreshThemes:
             store.themes = Theme.catalog()
             return
+        case "spotify.connect":
+            guard let id = arg else { return }
+            saveConfig("client_id", ConfigEditor.string(id), table: "spotify")
+            let spotify = self.spotify!
+            Task { await spotify.connect(clientID: id) }
+            return
         case "theme.set":
             guard let id = arg else { return }
             saveConfig("theme", ConfigEditor.string(id))
@@ -168,9 +174,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case BarRequest.mediaRepeat: await media.send(.repeat)
             case "media.seek": if let v = arg.flatMap(Double.init) { await media.seek(v) }
             case "media.select": if let id = arg { await media.select(id) }
+            case "media.volume": if let v = arg.flatMap(Int.init) { await media.setAppVolume(v) }
             case BarRequest.spotifyLogin: await spotify.login()
             case BarRequest.spotifyLogout: await spotify.logout()
             case "spotify.play": if let uri = arg { await spotify.play(uri) }
+            case BarRequest.spotifyQueue: await spotify.refreshQueue()
+            case "spotify.skip": if let i = arg.flatMap(Int.init) { await spotify.skip(to: i) }
             case BarRequest.refreshDisplays: await displays.refresh()
             case BarRequest.toggleNightShift: await displays.toggleNightShift()
             case "displays.brightness":

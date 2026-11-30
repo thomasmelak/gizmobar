@@ -156,6 +156,10 @@ struct RightClickArea: NSViewRepresentable {
 }
 
 struct NowPlayingPopover: View {
+    /// Set when shown in the detached window: the header gets the window's
+    /// pin and close buttons instead of "open in a window". Everything else
+    /// is the same view as the popover.
+    var window: NowPlayingWindowState? = nil
     @Environment(BarStore.self) private var store
 
     /// Art and controls on the left, lyrics and the visualizer on the right.
@@ -168,18 +172,11 @@ struct NowPlayingPopover: View {
         if let shown = store.shownSource {
             VStack(alignment: .leading, spacing: 10) {
                 PopupHeader(icon: "music.note", title: "Now Playing", action: {
-                    PopoverController.shared.close()
+                    if window == nil { PopoverController.shared.close() }
                     if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: shown.id) {
                         NSWorkspace.shared.openApplication(at: url, configuration: .init())
                     }
-                }, accessories: AnyView(HStack(spacing: 6) {
-                    ChromeButton(icon: "macwindow.on.rectangle", help: "Open in a window") {
-                        NowPlayingWindowController.shared.show(store: store)
-                    }
-                    ChromeButton(icon: "arrow.up.left.and.arrow.down.right", help: "Full screen") {
-                        FullscreenController.shared.presentNowPlaying(store: store)
-                    }
-                })) {
+                }, accessories: accessories) {
                     // The app that's playing; click the header to open it.
                     HStack(spacing: 6) {
                         Text(shown.name).font(.system(size: 11)).foregroundStyle(Color(hex: t.label).opacity(0.7))
@@ -208,7 +205,35 @@ struct NowPlayingPopover: View {
             }
             .frame(width: Self.left + Self.gap + Self.right)
             .animation(.easeInOut(duration: 0.35), value: shown.id)
+        } else if window != nil {
+            // The window stays open between tracks.
+            VStack(alignment: .leading, spacing: 10) {
+                PopupHeader(icon: "music.note", title: "Now Playing", action: nil, accessories: accessories) { EmptyView() }
+                Text("Nothing playing").foregroundStyle(Color(hex: t.label).opacity(0.7))
+            }
+            .frame(width: Self.left + Self.gap + Self.right, alignment: .leading)
         }
+    }
+
+    private var accessories: AnyView {
+        AnyView(HStack(spacing: 6) {
+            if let window {
+                ChromeButton(icon: window.pinned ? "pin.fill" : "pin",
+                             help: window.pinned ? "Unpin" : "Keep on top on every Space", active: window.pinned) {
+                    window.pinned.toggle()
+                    window.onPin?(window.pinned)
+                }
+                ChromeButton(icon: "arrow.up.left.and.arrow.down.right", help: "Full screen") { window.onFullscreen?() }
+                ChromeButton(icon: "xmark", help: "Close") { window.onClose?() }
+            } else {
+                ChromeButton(icon: "macwindow.on.rectangle", help: "Open in a window") {
+                    NowPlayingWindowController.shared.show(store: store)
+                }
+                ChromeButton(icon: "arrow.up.left.and.arrow.down.right", help: "Full screen") {
+                    FullscreenController.shared.presentNowPlaying(store: store)
+                }
+            }
+        })
     }
 }
 
@@ -219,16 +244,31 @@ private struct MediaPane: View {
     let track: MediaTrack
     @Environment(BarStore.self) private var store
     @State private var tab: Tab = .lyrics
+    @AppStorage(LyricsToggle.key) private var showLyrics = true
 
-    enum Tab { case lyrics, playlists }
+    enum Tab { case lyrics, playlists, queue }
 
     var body: some View {
         let t = store.theme
         let tint = track.artColor ?? t.accent
         let lyrics = store.snapshot.lyrics.flatMap { $0.key == track.key ? $0 : nil }
         let sp = store.snapshot.spotify
-        let spotify = source.id == "com.spotify.client" && sp.configured
-        let showPlaylists = spotify && sp.signedIn && tab == .playlists
+        let isSpotify = source.id == "com.spotify.client"
+        // Playlists: yours once signed in, plus `[spotify] pins` without.
+        let hasPlaylists = isSpotify && (sp.signedIn || !sp.pinned.isEmpty)
+        // What plays next, once signed in.
+        let hasQueue = isSpotify && sp.signedIn
+        // A tab that isn't there opens the first one that is.
+        let open: Tab = {
+            switch tab {
+            case .lyrics where showLyrics: return .lyrics
+            case .playlists where hasPlaylists: return .playlists
+            case .queue where hasQueue: return .queue
+            default: return showLyrics ? .lyrics : hasPlaylists ? .playlists : .queue
+            }
+        }()
+        let showPlaylists = hasPlaylists && open == .playlists
+        let showQueue = hasQueue && open == .queue
         HStack(alignment: .top, spacing: NowPlayingPopover.gap) {
             VStack(alignment: .leading, spacing: 10) {
                 // Neighbors only when the player shares its real queue;
@@ -251,15 +291,20 @@ private struct MediaPane: View {
                 .transition(.opacity)
                 Scrubber(source: source, tint: tint)
                 Controls(source: source, tint: tint)
+                TrackExtras(source: source, track: track, tint: tint)
             }
             .frame(width: NowPlayingPopover.left)
 
             VStack(alignment: .leading, spacing: 10) {
-                if spotify && sp.signedIn {
-                    PaneTabs(tab: $tab, tint: tint, user: sp.user)
+                if hasPlaylists || hasQueue {
+                    PaneTabs(tab: $tab, open: open, tint: tint, user: sp.user, playlists: hasPlaylists, queue: hasQueue)
                 }
                 if showPlaylists {
                     PlaylistList(tint: tint)
+                } else if showQueue {
+                    QueueList(tint: tint)
+                } else if !showLyrics {
+                    EmptyView()
                 } else if let lyrics, lyrics.instrumental {
                     Label("Instrumental", systemImage: "music.quarternote.3")
                         .foregroundStyle(Color(hex: t.label).opacity(0.7))
@@ -268,8 +313,10 @@ private struct MediaPane: View {
                 }
                 AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 10)
                     .frame(minHeight: 88, maxHeight: .infinity)
-                if spotify && !sp.signedIn {
+                if isSpotify && sp.configured && !sp.signedIn {
                     SpotifySignIn()
+                } else if isSpotify && !sp.configured {
+                    SpotifyConnect(tint: tint)
                 }
             }
             .frame(width: NowPlayingPopover.right)
@@ -284,15 +331,22 @@ private struct MediaPane: View {
 /// Lyrics or playlists, for a signed-in Spotify.
 private struct PaneTabs: View {
     @Binding var tab: MediaPane.Tab
+    /// The tab showing (the chosen one, or the first available).
+    let open: MediaPane.Tab
     let tint: String
     let user: String?
+    var playlists = true
+    var queue = false
     @Environment(BarStore.self) private var store
+    @AppStorage(LyricsToggle.key) private var showLyrics = true
 
     var body: some View {
         let t = store.theme
         HStack(spacing: 6) {
-            button("Lyrics", .lyrics, t)
-            button("Playlists", .playlists, t)
+            // Lyrics off: no Lyrics tab.
+            if showLyrics { button("Lyrics", .lyrics, t) }
+            if playlists { button("Playlists", .playlists, t) }
+            if queue { button("Queue", .queue, t) }
             Spacer(minLength: 6)
             if let user {
                 Text(user).font(.system(size: 10)).foregroundStyle(Color(hex: t.label).opacity(0.6)).lineLimit(1)
@@ -301,13 +355,16 @@ private struct PaneTabs: View {
     }
 
     private func button(_ title: String, _ value: MediaPane.Tab, _ t: Theme) -> some View {
-        let on = tab == value
+        let on = open == value
         return Text(title)
             .font(.system(size: 11, weight: on ? .semibold : .regular))
             .foregroundStyle(Color(hex: on ? tint : t.label).opacity(on ? 1 : 0.7))
             .padding(.horizontal, 10).padding(.vertical, 3)
             .background(Capsule().fill(Color(hex: tint).opacity(on ? 0.18 : 0)))
-            .barAction { withAnimation(.easeInOut(duration: 0.2)) { tab = value } }
+            .barAction {
+                withAnimation(.easeInOut(duration: 0.2)) { tab = value }
+                if value == .queue { store.request(BarRequest.spotifyQueue) }
+            }
     }
 }
 
@@ -363,6 +420,71 @@ private struct LyricsView: View {
     }
 }
 
+/// Connecting Spotify without editing config: Spotify only lets apps use
+/// its Web API with a client ID of their own, so this walks through making
+/// one (two minutes, free), then signs in with it.
+private struct SpotifyConnect: View {
+    let tint: String
+    @Environment(BarStore.self) private var store
+    @State private var open = false
+    @State private var copied = false
+    @State private var problem: String?
+
+    static let redirect = "http://127.0.0.1:43821/callback"
+
+    var body: some View {
+        let t = store.theme
+        VStack(alignment: .leading, spacing: 6) {
+            PopupRow(icon: "link.badge.plus", text: "Connect Spotify",
+                     action: { withAnimation(.easeInOut(duration: 0.2)) { open.toggle() } }) {
+                Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 10))
+                    .foregroundStyle(Color(hex: t.label).opacity(0.5))
+            }
+            if open {
+                Text("Adds your playlists, the queue and likes. Spotify needs a free app of your own for that:")
+                    .font(.system(size: 10)).foregroundStyle(Color(hex: t.label).opacity(0.7))
+                    .fixedSize(horizontal: false, vertical: true)
+                step(1, "Create an app (any name, tick Web API)", button: "Open", icon: "arrow.up.right.square") {
+                    if let url = URL(string: "https://developer.spotify.com/dashboard/create") { NSWorkspace.shared.open(url) }
+                }
+                step(2, "Set its Redirect URI to " + Self.redirect, button: copied ? "Copied" : "Copy", icon: copied ? "checkmark" : "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(Self.redirect, forType: .string)
+                    copied = true
+                }
+                step(3, "Copy its Client ID, then", button: "Paste & connect", icon: "doc.on.clipboard") {
+                    let text = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    guard text.count == 32, text.allSatisfy(\.isHexDigit) else {
+                        problem = "The clipboard doesn't hold a Client ID (32 letters and digits)."
+                        return
+                    }
+                    problem = nil
+                    store.request(BarRequest.spotifyConnect(text))
+                }
+                if let problem {
+                    Text(problem).font(.system(size: 10)).foregroundStyle(Color(hex: t.label).opacity(0.6))
+                }
+            }
+        }
+    }
+
+    private func step(_ n: Int, _ text: String, button: String, icon: String, action: @escaping @MainActor () -> Void) -> some View {
+        let t = store.theme
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("\(n)").font(.system(size: 10, weight: .bold)).foregroundStyle(Color(hex: tint))
+            Text(text).font(.system(size: 10)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Label(button, systemImage: icon).font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Color(hex: tint))
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Capsule().fill(Color(hex: tint).opacity(0.15)))
+                .fixedSize()
+                .barAction(action)
+        }
+        .foregroundStyle(Color(hex: t.label))
+    }
+}
+
 /// The Spotify sign-in row, shown until you're signed in.
 private struct SpotifySignIn: View {
     @Environment(BarStore.self) private var store
@@ -370,10 +492,11 @@ private struct SpotifySignIn: View {
     var body: some View {
         let t = store.theme
         let sp = store.snapshot.spotify
+        let login: (@MainActor () -> Void)? = sp.signingIn ? nil : { @MainActor in store.request(BarRequest.spotifyLogin) }
         PopupRow(icon: "person.crop.circle.badge.plus",
                  text: sp.signingIn ? "Finish signing in in your browser…" : "Sign in to Spotify",
                  color: sp.signingIn ? t.workspaceIcon : nil,
-                 action: sp.signingIn ? nil : { store.request(BarRequest.spotifyLogin) })
+                 action: login)
         if let e = sp.error {
             Text(e).font(.system(size: 10)).foregroundStyle(Color(hex: t.label).opacity(0.6)).lineLimit(2)
         }
@@ -387,16 +510,164 @@ private struct PlaylistList: View {
 
     var body: some View {
         let t = store.theme
+        let sp = store.snapshot.spotify
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(store.snapshot.spotify.playlists) { p in
+                if !sp.pinned.isEmpty, !sp.playlists.isEmpty { heading("Pinned", t) }
+                ForEach(sp.pinned) { p in
                     PlaylistRow(playlist: p, tint: tint)
                 }
-                PopupRow(icon: "rectangle.portrait.and.arrow.right", text: "Sign out of Spotify", color: t.workspaceIcon,
-                         action: { store.request(BarRequest.spotifyLogout) })
+                if !sp.pinned.isEmpty, !sp.playlists.isEmpty { heading("Your playlists", t) }
+                ForEach(sp.playlists) { p in
+                    PlaylistRow(playlist: p, tint: tint)
+                }
+                if sp.signedIn {
+                    PopupRow(icon: "rectangle.portrait.and.arrow.right", text: "Sign out of Spotify", color: t.workspaceIcon,
+                             action: { store.request(BarRequest.spotifyLogout) })
+                }
             }
         }
         .frame(height: 200)
+    }
+}
+
+extension PlaylistList {
+    fileprivate func heading(_ text: String, _ t: Theme) -> some View {
+        Text(text).font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(Color(hex: t.label).opacity(0.5))
+            .padding(.top, 2)
+    }
+}
+
+/// Spotify's queue: what plays next. Click a track to skip ahead to it;
+/// the playlist or album carries on after it.
+private struct QueueList: View {
+    let tint: String
+    @Environment(BarStore.self) private var store
+
+    var body: some View {
+        let t = store.theme
+        let queue = store.snapshot.spotify.queue
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 4) {
+                if queue.isEmpty {
+                    Text("Nothing queued").foregroundStyle(Color(hex: t.label).opacity(0.6))
+                }
+                ForEach(Array(queue.enumerated()), id: \.offset) { i, card in
+                    QueueRow(card: card, tint: tint) { store.request(BarRequest.spotifySkip(to: i)) }
+                }
+            }
+        }
+        .frame(height: 200)
+    }
+}
+
+private struct QueueRow: View {
+    let card: TrackCard
+    let tint: String
+    let action: @MainActor () -> Void
+    @Environment(BarStore.self) private var store
+    @State private var hovering = false
+
+    var body: some View {
+        let t = store.theme
+        HStack(spacing: 8) {
+            Group {
+                if let path = card.artworkPath, let image = ArtImages.image(path) {
+                    Image(nsImage: image).resizable().scaledToFill()
+                } else {
+                    Image(systemName: "music.note").foregroundStyle(Color(hex: tint))
+                }
+            }
+            .frame(width: 24, height: 24)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            VStack(alignment: .leading, spacing: 0) {
+                Text(card.title).lineLimit(1).foregroundStyle(Color(hex: hovering ? tint : t.label))
+                if !card.artist.isEmpty {
+                    Text(card.artist).font(.system(size: 10)).lineLimit(1)
+                        .foregroundStyle(Color(hex: t.label).opacity(0.6))
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(height: 30)
+        .barAction(onHover: { hovering = $0 }, action)
+    }
+}
+
+/// Under the controls: the player's own volume (Spotify and Music), and for
+/// Spotify, copy the song's link, find its artist or album in Spotify, and
+/// play a Spotify link you copied. None of it needs signing in.
+private struct TrackExtras: View {
+    let source: MediaSource
+    let track: MediaTrack
+    let tint: String
+    @Environment(BarStore.self) private var store
+    @State private var copied = false
+    @State private var clipboardLink: String?
+
+    var body: some View {
+        let t = store.theme
+        let isSpotify = source.id == "com.spotify.client"
+        VStack(spacing: 6) {
+            if let volume = source.volume {
+                HStack(spacing: 8) {
+                    Image(systemName: volume == 0 ? "speaker.slash" : "speaker.wave.2")
+                        .font(.system(size: 11)).foregroundStyle(Color(hex: t.icon))
+                        .frame(width: 16)
+                        .help("\(source.name) volume")
+                    BarSlider(value: Double(volume) / 100, tint: tint) { v in
+                        store.request(BarRequest.mediaVolume(Int((v * 100).rounded())))
+                    }
+                    Text("\(volume)").font(.system(size: 10).monospacedDigit())
+                        .foregroundStyle(Color(hex: t.label).opacity(0.6))
+                        .frame(width: 24, alignment: .trailing)
+                }
+            }
+            HStack(spacing: 4) {
+                LyricsToggle()
+                if isSpotify {
+                    if let web = track.uri.flatMap(SpotifyLink.web) {
+                        ChromeButton(icon: copied ? "checkmark" : "link", help: "Copy song link") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(web, forType: .string)
+                            copied = true
+                            Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+                        }
+                    }
+                    if !track.artist.isEmpty {
+                        ChromeButton(icon: "person", help: "Find \(track.artist) in Spotify") {
+                            open(search: track.artist)
+                        }
+                    }
+                    if !track.album.isEmpty {
+                        ChromeButton(icon: "square.stack", help: "Find the album in Spotify") {
+                            open(search: "\(track.album) \(track.artist)")
+                        }
+                    }
+                }
+                Spacer(minLength: 4)
+                if isSpotify, let link = clipboardLink {
+                    ChromeButton(icon: "play.square", help: "Play the Spotify link you copied") {
+                        store.request(BarRequest.spotifyPlay(link))
+                        clipboardLink = nil
+                    }
+                }
+            }
+            .onAppear { if isSpotify { readClipboard() } }
+            .onChange(of: track.key) { if isSpotify { readClipboard() } }
+        }
+    }
+
+    private func open(search: String) {
+        let q = search.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: ":"))) ?? search
+        if let url = URL(string: "spotify:search:\(q)") { NSWorkspace.shared.open(url) }
+    }
+
+    /// A Spotify link on the clipboard, other than the song playing now.
+    private func readClipboard() {
+        let uri = NSPasteboard.general.string(forType: .string).flatMap(SpotifyLink.uri)
+        clipboardLink = uri == track.uri ? nil : uri
     }
 }
 
@@ -788,6 +1059,21 @@ enum NowPlayingLayout: String, CaseIterable {
     var help: String { self == .sideBySide ? "Side by side" : "Centered" }
 }
 
+/// Shows or hides lyrics everywhere Now Playing appears (popover, window,
+/// full screen). Hidden, the visualizer takes their space.
+struct LyricsToggle: View {
+    static let key = "nowPlaying.showLyrics"
+    var size: CGFloat = 22
+    @AppStorage(LyricsToggle.key) private var show = true
+
+    var body: some View {
+        ChromeButton(icon: "music.mic",
+                     help: show ? "Hide lyrics" : "Show lyrics", size: size, active: show) {
+            withAnimation(.easeInOut(duration: 0.3)) { show.toggle() }
+        }
+    }
+}
+
 /// Picks the layout; remembered for full screen and the window alike.
 struct NowPlayingLayoutSwitch: View {
     @AppStorage("nowPlaying.layout") private var layout = NowPlayingLayout.sideBySide.rawValue
@@ -803,7 +1089,7 @@ struct NowPlayingLayoutSwitch: View {
     }
 }
 
-/// Now Playing at any size: the full screen view and the detached window.
+/// Now Playing at any size: the full screen view.
 /// Small windows get a compact card; bigger ones the chosen layout.
 struct NowPlayingStage: View {
     var size: CGSize
@@ -811,6 +1097,7 @@ struct NowPlayingStage: View {
     var fullscreen = false
     @Environment(BarStore.self) private var store
     @AppStorage("nowPlaying.layout") private var layoutRaw = NowPlayingLayout.sideBySide.rawValue
+    @AppStorage(LyricsToggle.key) private var showLyrics = true
 
     private var layout: NowPlayingLayout { NowPlayingLayout(rawValue: layoutRaw) ?? .sideBySide }
 
@@ -915,12 +1202,19 @@ struct NowPlayingStage: View {
                 trackText(track, tint, size: lyricSize * 0.9)
                 Scrubber(source: source, tint: tint)
                 Controls(source: source, tint: tint)
+                TrackExtras(source: source, track: track, tint: tint)
             }
             .frame(width: art)
             VStack(alignment: .leading, spacing: pad * 0.5) {
-                lyrics(source, track, tint, fontSize: lyricSize, height: nil, centered: false)
-                AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 14)
-                    .frame(height: area.height * 0.22)
+                if showLyrics {
+                    lyrics(source, track, tint, fontSize: lyricSize, height: nil, centered: false)
+                    AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 14)
+                        .frame(height: area.height * 0.22)
+                } else {
+                    // No lyrics: the terrain takes the whole column.
+                    AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 14)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -929,12 +1223,17 @@ struct NowPlayingStage: View {
     }
 
     private func stage(_ source: MediaSource, _ track: MediaTrack, _ tint: String, _ area: CGSize) -> some View {
-        let art = min(area.height * 0.4, area.width * 0.4)
         let lyricSize = max(min(area.height / 32, 24), 14)
+        if !showLyrics {
+            return AnyView(stageWide(source, track, tint, area, textSize: lyricSize))
+        }
+        // Content stacks above the visualizer rather than over it; the art
+        // shrinks so lyrics, scrubber, controls and extras always fit.
+        let vizHeight = area.height * 0.25
+        let fixed = lyricSize * 5.2 + lyricSize * 2.6 + 190
+        let art = max(min(area.height - vizHeight - fixed - 40, area.width * 0.4, area.height * 0.4), 64)
         let column = min(max(art * 1.6, 360), area.width * 0.8)
-        return ZStack(alignment: .bottom) {
-            AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], opacity: 0.45)
-                .frame(width: area.width, height: area.height * 0.38)
+        return AnyView(VStack(spacing: 0) {
             VStack(spacing: 12) {
                 ArtView(path: track.artworkPath, key: track.key, tint: tint, size: art) {
                     store.request(BarRequest.mediaToggle)
@@ -944,9 +1243,45 @@ struct NowPlayingStage: View {
                     .frame(width: column)
                 Scrubber(source: source, tint: tint).frame(width: min(column, 420))
                 Controls(source: source, tint: tint).frame(width: min(column, 320))
+                TrackExtras(source: source, track: track, tint: tint).frame(width: min(column, 320))
             }
-            .frame(width: area.width, height: area.height)
+            .frame(width: area.width, height: max(area.height - vizHeight, 0))
+            AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint],
+                            opacity: 0.6)
+                .frame(width: area.width, height: vizHeight)
         }
+        .frame(width: area.width, height: area.height))
+    }
+
+    /// Stage layout with lyrics hidden: art and controls sit side by side in the
+    /// top band, and the visualizer gets the rest of the window below them, so
+    /// nothing is drawn over the terrain.
+    private func stageWide(_ source: MediaSource, _ track: MediaTrack, _ tint: String, _ area: CGSize,
+                           textSize: CGFloat) -> some View {
+        let pad = max(min(area.width, area.height) * 0.05, 20)
+        let band = max(min(area.height * 0.4, 300), 200)
+        let art = max(min(band - pad, area.width * 0.3), 90)
+        let column = min(max(area.width - art - pad * 3, 240), 420)
+        return VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: pad) {
+                ArtView(path: track.artworkPath, key: track.key, tint: tint, size: art) {
+                    store.request(BarRequest.mediaToggle)
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    trackText(track, tint, size: textSize, centered: false)
+                    Scrubber(source: source, tint: tint)
+                    Controls(source: source, tint: tint).frame(maxWidth: 320)
+                    TrackExtras(source: source, track: track, tint: tint).frame(maxWidth: 320)
+                }
+                .frame(width: column, alignment: .leading)
+            }
+            .padding(.horizontal, pad)
+            .frame(width: area.width, height: band)
+            AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint],
+                            opacity: 0.8)
+                .frame(width: area.width, height: max(area.height - band, 0))
+        }
+        .frame(width: area.width, height: area.height)
     }
 
     private func compact(_ source: MediaSource, _ track: MediaTrack, _ tint: String, _ area: CGSize) -> some View {
@@ -958,12 +1293,15 @@ struct NowPlayingStage: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     trackText(track, tint, size: 14)
-                    lyrics(source, track, tint, fontSize: 13, height: nil, centered: false)
+                    if showLyrics {
+                        lyrics(source, track, tint, fontSize: 13, height: nil, centered: false)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: art, alignment: .topLeading)
             }
             Scrubber(source: source, tint: tint)
             Controls(source: source, tint: tint)
+            TrackExtras(source: source, track: track, tint: tint)
             AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 8)
                 .frame(maxHeight: .infinity)
         }

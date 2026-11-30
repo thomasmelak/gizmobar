@@ -140,6 +140,20 @@ public actor MediaProvider: Provider {
         }
     }
 
+    /// Sets the player's own volume (Spotify or Music), 0...100.
+    public func setAppVolume(_ volume: Int) async {
+        guard let id = NowPlayingStatus.choose(Array(sources.values), picked: picked),
+              id == Self.spotify || id == Self.music else { return }
+        let v = min(max(volume, 0), 100)
+        if var s = sources[id] {
+            s.volume = v
+            sources[id] = s
+            await publish()
+        }
+        let app = id == Self.spotify ? "Spotify" : "Music"
+        _ = await scripts.run("tell application \"\(app)\" to set sound volume to \(v)") { _ in true }
+    }
+
     public func select(_ id: String) async {
         picked = id
         await publish()
@@ -155,31 +169,34 @@ public actor MediaProvider: Provider {
             tell application "Spotify"
               if player state is stopped then return {}
               set t to current track
-              return {name of t, artist of t, album of t, player state as string, (duration of t) / 1000, player position, shuffling, repeating, artwork url of t}
+              return {name of t, artist of t, album of t, player state as string, (duration of t) / 1000, player position, shuffling, repeating, artwork url of t, id of t, sound volume}
             end tell
             """ : """
             tell application "Music"
               if player state is stopped then return {}
               set t to current track
-              return {name of t, artist of t, album of t, player state as string, duration of t, player position, shuffle enabled, song repeat as string, ""}
+              return {name of t, artist of t, album of t, player state as string, duration of t, player position, shuffle enabled, song repeat as string, "", "", sound volume}
             end tell
             """
         let fields: [String]? = await scripts.run(script) { d in
-            guard d.numberOfItems >= 9 else { return [] }
+            guard d.numberOfItems >= 11 else { return [] }
             // stringValue coerces booleans to "true"/"false" and numbers to text.
             return (1...d.numberOfItems).map { d.atIndex($0)?.stringValue ?? "" }
         }
-        guard let f = fields, f.count >= 9 else { return await remove(id) }
+        guard let f = fields, f.count >= 11 else { return await remove(id) }
         let state: MediaSource.State = f[3] == "playing" ? .playing : (f[3] == "paused" ? .paused : .stopped)
         let repeatMode: MediaSource.Repeat = id == Self.spotify ? (f[7] == "true" ? .all : .off) : (MediaSource.Repeat(rawValue: f[7]) ?? .off)
         var track = MediaTrack(title: f[0], artist: f[1], album: f[2], duration: Double(f[4].replacingOccurrences(of: ",", with: ".")),
                                elapsed: Double(f[5].replacingOccurrences(of: ",", with: ".")), elapsedAt: Date())
+        track.uri = f[9].isEmpty ? nil : f[9]
         // Spotify can announce a new track before its artwork URL catches
         // up, so the art is tied to the URL, not just the track.
         let artID = id == Self.spotify ? f[8] : ""
         let changed = sources[id]?.track?.key != track.key
         keepArt(&track, from: sources[id]?.track, artID: artID, id: id)
-        record(MediaSource(id: id, name: app, state: state, track: track, shuffle: f[6] == "true", repeatMode: repeatMode))
+        var source = MediaSource(id: id, name: app, state: state, track: track, shuffle: f[6] == "true", repeatMode: repeatMode)
+        source.volume = Int(f[10])
+        record(source)
         await publish()
         if changed, id == Self.spotify {
             Task { [weak self] in

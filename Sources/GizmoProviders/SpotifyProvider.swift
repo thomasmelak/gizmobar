@@ -4,12 +4,12 @@ import CryptoKit
 import Foundation
 import GizmoCore
 import Network
-import Security
 
 /// Spotify's Web API, after signing in once in the browser (Authorization
 /// Code with PKCE, so no client secret). Fills the up-next side of the
 /// album art carousel from the player queue, lists your playlists, and
-/// plays one on request. The refresh token lives in the login Keychain.
+/// plays one on request. The refresh token lives in a file only you can read
+/// (see `TokenFile`).
 public actor SpotifyProvider: Provider {
     public nonisolated let id = "spotify"
     private var bus: EventBus?
@@ -22,7 +22,7 @@ public actor SpotifyProvider: Provider {
     private var state: String?
     private var lastTrackKey: String?
     private var watch: Task<Void, Never>?
-    private let keychain = Keychain(service: "io.thomasmelak.gizmobar.spotify")
+    private let tokenFile = TokenFile(url: GizmoPaths.stateDir.appendingPathComponent("spotify-token"))
 
     static let spotifyApp = "com.spotify.client"
     static let scopes = [
@@ -44,12 +44,13 @@ public actor SpotifyProvider: Provider {
     public func start(bus: EventBus) async {
         self.bus = bus
         status.configured = settings.isConfigured
-        if let refresh = keychain.read(), settings.isConfigured {
+        if let refresh = storedRefreshToken(), settings.isConfigured {
             token = Token(access: "", refresh: refresh, expires: .distantPast)
             status.signedIn = true
             await loadAccount()
         }
         await publish()
+        Task { await self.resolvePins() }
         watch = Task { [weak self] in
             for await event in await bus.subscribe(prefixes: [Topic.media]) {
                 guard let status = event.payload.decode(NowPlayingStatus.self) else { continue }
@@ -65,8 +66,34 @@ public actor SpotifyProvider: Provider {
 
     public func update(settings: SpotifySettings) async {
         guard settings != self.settings else { return }
+        let pinsChanged = settings.pins != self.settings.pins
         self.settings = settings
         status.configured = settings.isConfigured
+        await publish()
+        if pinsChanged { await resolvePins() }
+    }
+
+    // MARK: Pins
+
+    /// Names and covers for `[spotify] pins` from Spotify's public link
+    /// preview (oEmbed), so they work without signing in.
+    private func resolvePins() async {
+        var out: [PlaylistRef] = []
+        for link in settings.pins {
+            guard let uri = SpotifyLink.uri(link), let web = SpotifyLink.web(uri) else { continue }
+            var name = web
+            var art: URL?
+            var comps = URLComponents(string: "https://open.spotify.com/oembed")
+            comps?.queryItems = [URLQueryItem(name: "url", value: web)]
+            if let url = comps?.url, let (data, _) = try? await URLSession.shared.data(from: url),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                name = json["title"] as? String ?? name
+                art = await Self.cacheImage((json["thumbnail_url"] as? String).flatMap(URL.init(string:)), key: uri)
+            }
+            out.append(PlaylistRef(name: name, uri: uri, artworkPath: art?.path))
+        }
+        guard out != status.pinned else { return }
+        status.pinned = out
         await publish()
     }
 
@@ -111,10 +138,21 @@ public actor SpotifyProvider: Provider {
         }
     }
 
+    /// Uses a client ID just saved to config, without waiting for the
+    /// reload, and opens the sign-in page.
+    public func connect(clientID: String) async {
+        settings.clientID = clientID
+        status.configured = true
+        await publish()
+        await login()
+    }
+
     public func logout() async {
-        keychain.delete()
+        tokenFile.delete()
         token = nil
+        let pinned = status.pinned
         status = SpotifyStatus(configured: settings.isConfigured)
+        status.pinned = pinned
         await media?.setUpNext(Self.spotifyApp, nil)
         await publish()
     }
@@ -202,8 +240,14 @@ public actor SpotifyProvider: Provider {
         let refresh = json["refresh_token"] as? String ?? token?.refresh ?? ""
         let expiresIn = json["expires_in"] as? Double ?? 3600
         token = Token(access: access, refresh: refresh, expires: Date().addingTimeInterval(expiresIn - 60))
-        if !refresh.isEmpty { keychain.write(refresh) }
+        if !refresh.isEmpty { tokenFile.write(refresh) }
     }
+
+    /// The saved refresh token. Older builds kept it in the Keychain, whose
+    /// access is tied to the app's code signature, so rebuilds and updates
+    /// asked for permission again. That copy is never touched (touching it
+    /// is what prompts); signing in once more writes the file.
+    private func storedRefreshToken() -> String? { tokenFile.read() }
 
     /// A fresh access token, refreshing it when it has expired.
     private func accessToken() async -> String? {
@@ -245,8 +289,15 @@ public actor SpotifyProvider: Provider {
         if let me = await api("/me") as? [String: Any] {
             status.user = me["display_name"] as? String ?? me["id"] as? String
         }
-        guard let page = await api("/me/playlists?limit=30") as? [String: Any],
-              let items = page["items"] as? [[String: Any]] else { return }
+        // Every playlist you own or follow, a page of 50 at a time.
+        var items: [[String: Any]] = []
+        while items.count < 500 {
+            guard let page = await api("/me/playlists?limit=50&offset=\(items.count)") as? [String: Any],
+                  let batch = page["items"] as? [[String: Any]] else { break }
+            items += batch
+            if batch.count < 50 || page["next"] is NSNull || page["next"] == nil { break }
+        }
+        guard !items.isEmpty else { return }
         var playlists: [PlaylistRef] = []
         for item in items {
             guard let name = item["name"] as? String, let uri = item["uri"] as? String else { continue }
@@ -257,10 +308,10 @@ public actor SpotifyProvider: Provider {
         status.playlists = playlists
     }
 
-    /// Plays a playlist (or any Spotify URI) in the Spotify app.
-    public func play(_ uri: String) async {
-        guard uri.hasPrefix("spotify:") else { return }
-        let escaped = uri.replacingOccurrences(of: "\"", with: "")
+    /// Plays a playlist, album, track or artist in the Spotify app, from a
+    /// Spotify URI or an open.spotify.com link.
+    public func play(_ link: String) async {
+        guard let escaped = SpotifyLink.uri(link) else { return }
         _ = try? await Command.run("/usr/bin/osascript", ["-e", "tell application \"Spotify\" to play track \"\(escaped)\""])
     }
 
@@ -280,17 +331,32 @@ public actor SpotifyProvider: Provider {
         guard let q = await api("/me/player/queue") as? [String: Any],
               let items = q["queue"] as? [[String: Any]] else { return }
         var cards: [TrackCard] = []
-        for item in items.prefix(3) {
+        for (i, item) in items.prefix(20).enumerated() {
             guard let title = item["name"] as? String else { continue }
             let uri = item["uri"] as? String
             let artist = (item["artists"] as? [[String: Any]])?.compactMap { $0["name"] as? String }.joined(separator: ", ")
                 ?? ((item["show"] as? [String: Any])?["name"] as? String) ?? ""
             let images = (item["album"] as? [String: Any])?["images"] ?? item["images"]
-            let file = await Self.cacheImage(Self.image(images, near: 300), key: uri ?? title)
+            // Big art for the carousel's neighbors; thumbnails for the list.
+            let file = await Self.cacheImage(Self.image(images, near: i < 3 ? 300 : 64), key: uri ?? title)
             cards.append(TrackCard(title: title, artist: artist, artworkPath: file?.path,
-                                   artColor: file.flatMap { MediaProvider.colors(of: $0).first }, uri: uri))
+                                   artColor: i < 3 ? file.flatMap { MediaProvider.colors(of: $0).first } : nil, uri: uri))
         }
-        await media?.setUpNext(Self.spotifyApp, cards)
+        await media?.setUpNext(Self.spotifyApp, Array(cards.prefix(3)))
+        if status.queue != cards {
+            status.queue = cards
+            await publish()
+        }
+    }
+
+    /// Skips ahead to the queue's `index`th track (0 is the next one), so the
+    /// playlist or album keeps playing after it. Works without Premium.
+    public func skip(to index: Int) async {
+        guard index >= 0, index < 50 else { return }
+        let script = "tell application \"Spotify\"\nrepeat \(index + 1) times\nnext track\nend repeat\nend tell"
+        _ = try? await Command.run("/usr/bin/osascript", ["-e", script])
+        try? await Task.sleep(for: .milliseconds(800))
+        await refreshQueue()
     }
 
     // MARK: Helpers
@@ -344,33 +410,28 @@ public actor SpotifyProvider: Provider {
 
 enum SpotifyError: Error { case http(Int) }
 
-/// One generic password in the login Keychain.
-struct Keychain: Sendable {
-    let service: String
-    var account = "refresh-token"
-
-    private var query: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
-    }
+/// A secret in a file readable only by you (mode 0600), in Gizmobar's
+/// Application Support folder.
+struct TokenFile: Sendable {
+    let url: URL
 
     func read() -> String? {
-        var q = query
-        q[kSecReturnData as String] = true
-        q[kSecMatchLimit as String] = kSecMatchLimitOne
-        var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        guard let s = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
     }
 
     func write(_ value: String) {
-        let data = Data(value.utf8)
-        if SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecItemNotFound {
-            var q = query
-            q[kSecValueData as String] = data
-            SecItemAdd(q as CFDictionary, nil)
+        let fm = FileManager.default
+        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if !fm.fileExists(atPath: url.path) {
+            fm.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
         }
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try? Data(value.utf8).write(to: url)
     }
 
-    func delete() { SecItemDelete(query as CFDictionary) }
+    func delete() { try? FileManager.default.removeItem(at: url) }
 }
+
 #endif

@@ -102,9 +102,16 @@ public enum BarRequest {
     public static let mediaRepeat = "media.repeat"
     public static func mediaSeek(_ seconds: Double) -> String { "media.seek:\(seconds)" }
     public static func mediaSelect(_ id: String) -> String { "media.select:\(id)" }
+    /// The player's own volume (Spotify or Music), 0...100.
+    public static func mediaVolume(_ v: Int) -> String { "media.volume:\(v)" }
     public static let spotifyLogin = "spotify.login"
     public static let spotifyLogout = "spotify.logout"
     public static func spotifyPlay(_ uri: String) -> String { "spotify.play:\(uri)" }
+    public static let spotifyQueue = "spotify.queue"
+    /// Skips ahead to that queue position (0 is the next track).
+    public static func spotifySkip(to index: Int) -> String { "spotify.skip:\(index)" }
+    /// Saves a client ID to `[spotify]` and starts signing in.
+    public static func spotifyConnect(_ clientID: String) -> String { "spotify.connect:\(clientID)" }
     public static func setTheme(_ id: String) -> String { "theme.set:\(id)" }
     public static func setWarmth(_ v: Int) -> String { "displays.warmth:\(v)" }
     public static func setKeyboardBrightness(_ v: Int) -> String { "displays.keyboard:\(v)" }

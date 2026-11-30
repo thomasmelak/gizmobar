@@ -8,17 +8,21 @@ public struct SpotifySettings: Sendable, Equatable, Decodable {
     public var clientID: String?
     /// Local port for the sign-in redirect.
     public var port: Int
+    /// Playlist, album or artist links to show as one-click tiles in the
+    /// Now Playing popover. Works without a client ID.
+    public var pins: [String]
 
-    public init(clientID: String? = nil, port: Int = 43821) {
+    public init(clientID: String? = nil, port: Int = 43821, pins: [String] = []) {
         self.clientID = clientID
         self.port = port
+        self.pins = pins
     }
 
     public var redirectURI: String { "http://127.0.0.1:\(port)/callback" }
     public var isConfigured: Bool { !(clientID ?? "").isEmpty }
 
     enum CodingKeys: String, CodingKey {
-        case clientID = "client_id", port
+        case clientID = "client_id", port, pins
     }
 
     public init(from decoder: Decoder) throws {
@@ -26,6 +30,38 @@ public struct SpotifySettings: Sendable, Equatable, Decodable {
         let d = SpotifySettings()
         clientID = try c.decodeIfPresent(String.self, forKey: .clientID) ?? d.clientID
         port = try c.decodeIfPresent(Int.self, forKey: .port) ?? d.port
+        pins = try c.decodeIfPresent([String].self, forKey: .pins) ?? d.pins
+    }
+}
+
+/// Spotify links and URIs.
+public enum SpotifyLink {
+    static let kinds: Set<String> = ["track", "album", "playlist", "artist", "show", "episode"]
+
+    /// `spotify:<kind>:<id>` from an open.spotify.com link (with or without
+    /// a locale segment or `?si=`) or a Spotify URI. Nil for anything else.
+    public static func uri(_ text: String) -> String? {
+        let s = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var parts: [String]
+        if s.hasPrefix("spotify:") {
+            parts = Array(s.split(separator: ":").dropFirst().map(String.init))
+        } else if let url = URL(string: s), let host = url.host, host == "open.spotify.com" {
+            parts = url.pathComponents.filter { $0 != "/" }
+            if let first = parts.first, first.hasPrefix("intl-") { parts.removeFirst() }
+        } else {
+            return nil
+        }
+        guard parts.count >= 2, kinds.contains(parts[0]) else { return nil }
+        let id = parts[1]
+        guard !id.isEmpty, id.allSatisfy({ $0.isLetter || $0.isNumber }) else { return nil }
+        return "spotify:\(parts[0]):\(id)"
+    }
+
+    /// The open.spotify.com link for a Spotify URI.
+    public static func web(_ uri: String) -> String? {
+        guard let u = self.uri(uri) else { return nil }
+        let p = u.split(separator: ":")
+        return "https://open.spotify.com/\(p[1])/\(p[2])"
     }
 }
 
@@ -69,6 +105,10 @@ public struct SpotifyStatus: Sendable, Equatable, Codable {
     public var signingIn: Bool
     public var user: String?
     public var playlists: [PlaylistRef]
+    /// `[spotify] pins`, resolved to names and covers. No sign-in needed.
+    public var pinned: [PlaylistRef] = []
+    /// What plays next in Spotify (signed in).
+    public var queue: [TrackCard] = []
     public var error: String?
 
     public init(configured: Bool = false, signedIn: Bool = false, signingIn: Bool = false,

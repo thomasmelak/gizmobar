@@ -908,3 +908,30 @@ struct InputSourceTests {
         #expect(snap.inputSource?.selected?.label == "EN")
     }
 }
+
+@Suite struct SpotifyLinkTests {
+    @Test func parsesLinksAndURIs() {
+        #expect(SpotifyLink.uri("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc123") == "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M")
+        #expect(SpotifyLink.uri("https://open.spotify.com/intl-de/album/4aawyAB9vmqN3uQ7FjRGTy") == "spotify:album:4aawyAB9vmqN3uQ7FjRGTy")
+        #expect(SpotifyLink.uri("  spotify:track:6rqhFgbbKwnb9MLmUQDhG6\n") == "spotify:track:6rqhFgbbKwnb9MLmUQDhG6")
+        #expect(SpotifyLink.uri("https://open.spotify.com/user/someone") == nil)
+        #expect(SpotifyLink.uri("https://example.com/playlist/abc") == nil)
+        #expect(SpotifyLink.uri("spotify:playlist:bad\"id") == nil)
+        #expect(SpotifyLink.uri("hello") == nil)
+    }
+
+    @Test func webLinkFromURI() {
+        #expect(SpotifyLink.web("spotify:track:6rqhFgbbKwnb9MLmUQDhG6") == "https://open.spotify.com/track/6rqhFgbbKwnb9MLmUQDhG6")
+        #expect(SpotifyLink.web("nope") == nil)
+    }
+
+    @Test func pinsComeFromConfig() throws {
+        let c = try GizmoConfig.parse("""
+        [spotify]
+        pins = ["https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"]
+        """)
+        #expect(c.spotify.pins.count == 1)
+        #expect(c.spotify.clientID == nil)
+        #expect(try GizmoConfig.parse("").spotify.pins.isEmpty)
+    }
+}
