@@ -217,7 +217,6 @@ struct NowPlayingPopover: View {
 
     private var accessories: AnyView {
         AnyView(HStack(spacing: 6) {
-            LyricsToggle()
             if let window {
                 ChromeButton(icon: window.pinned ? "pin.fill" : "pin",
                              help: window.pinned ? "Unpin" : "Keep on top on every Space", active: window.pinned) {
@@ -321,11 +320,13 @@ private struct PaneTabs: View {
     let tint: String
     let user: String?
     @Environment(BarStore.self) private var store
+    @AppStorage(LyricsToggle.key) private var showLyrics = true
 
     var body: some View {
         let t = store.theme
         HStack(spacing: 6) {
-            button("Lyrics", .lyrics, t)
+            // Lyrics off: no Lyrics tab; Playlists toggles back to the visualizer.
+            if showLyrics { button("Lyrics", .lyrics, t) }
             button("Playlists", .playlists, t)
             Spacer(minLength: 6)
             if let user {
@@ -341,7 +342,11 @@ private struct PaneTabs: View {
             .foregroundStyle(Color(hex: on ? tint : t.label).opacity(on ? 1 : 0.7))
             .padding(.horizontal, 10).padding(.vertical, 3)
             .background(Capsule().fill(Color(hex: tint).opacity(on ? 0.18 : 0)))
-            .barAction { withAnimation(.easeInOut(duration: 0.2)) { tab = value } }
+            .barAction {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    tab = !showLyrics && on ? .lyrics : value
+                }
+            }
     }
 }
 
@@ -545,8 +550,9 @@ private struct TrackExtras: View {
                         .frame(width: 24, alignment: .trailing)
                 }
             }
-            if isSpotify {
-                HStack(spacing: 4) {
+            HStack(spacing: 4) {
+                LyricsToggle()
+                if isSpotify {
                     if let web = track.uri.flatMap(SpotifyLink.web) {
                         ChromeButton(icon: copied ? "checkmark" : "link", help: "Copy song link") {
                             NSPasteboard.general.clearContents()
@@ -565,17 +571,17 @@ private struct TrackExtras: View {
                             open(search: "\(track.album) \(track.artist)")
                         }
                     }
-                    Spacer(minLength: 4)
-                    if let link = clipboardLink {
-                        ChromeButton(icon: "play.square", help: "Play the Spotify link you copied") {
-                            store.request(BarRequest.spotifyPlay(link))
-                            clipboardLink = nil
-                        }
+                }
+                Spacer(minLength: 4)
+                if isSpotify, let link = clipboardLink {
+                    ChromeButton(icon: "play.square", help: "Play the Spotify link you copied") {
+                        store.request(BarRequest.spotifyPlay(link))
+                        clipboardLink = nil
                     }
                 }
-                .onAppear(perform: readClipboard)
-                .onChange(of: track.key) { readClipboard() }
             }
+            .onAppear { if isSpotify { readClipboard() } }
+            .onChange(of: track.key) { if isSpotify { readClipboard() } }
         }
     }
 
@@ -987,7 +993,7 @@ struct LyricsToggle: View {
     @AppStorage(LyricsToggle.key) private var show = true
 
     var body: some View {
-        ChromeButton(icon: show ? "quote.bubble.fill" : "quote.bubble",
+        ChromeButton(icon: "music.mic",
                      help: show ? "Hide lyrics" : "Show lyrics", size: size, active: show) {
             withAnimation(.easeInOut(duration: 0.3)) { show.toggle() }
         }
@@ -1033,7 +1039,6 @@ struct NowPlayingStage: View {
                         Image(systemName: "music.note").font(.system(size: 16, weight: .light))
                         Text(title).font(.custom(t.font, size: t.fontSize + 2).weight(.semibold))
                         NowPlayingLayoutSwitch().padding(.leading, 8)
-                        LyricsToggle(size: 26)
                         Spacer()
                     }
                     .foregroundStyle(Color(hex: t.accent))
