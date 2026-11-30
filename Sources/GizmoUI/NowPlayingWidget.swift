@@ -444,10 +444,11 @@ private struct SpotifySignIn: View {
     var body: some View {
         let t = store.theme
         let sp = store.snapshot.spotify
+        let login: (@MainActor () -> Void)? = sp.signingIn ? nil : { @MainActor in store.request(BarRequest.spotifyLogin) }
         PopupRow(icon: "person.crop.circle.badge.plus",
                  text: sp.signingIn ? "Finish signing in in your browser…" : "Sign in to Spotify",
                  color: sp.signingIn ? t.workspaceIcon : nil,
-                 action: sp.signingIn ? nil : { store.request(BarRequest.spotifyLogin) })
+                 action: login)
         if let e = sp.error {
             Text(e).font(.system(size: 10)).foregroundStyle(Color(hex: t.label).opacity(0.6)).lineLimit(2)
         }
