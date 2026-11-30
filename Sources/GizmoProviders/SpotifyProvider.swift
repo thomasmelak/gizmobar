@@ -138,6 +138,15 @@ public actor SpotifyProvider: Provider {
         }
     }
 
+    /// Uses a client ID just saved to config, without waiting for the
+    /// reload, and opens the sign-in page.
+    public func connect(clientID: String) async {
+        settings.clientID = clientID
+        status.configured = true
+        await publish()
+        await login()
+    }
+
     public func logout() async {
         keychain.delete()
         token = nil

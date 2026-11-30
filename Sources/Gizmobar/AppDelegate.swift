@@ -120,6 +120,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case BarRequest.refreshThemes:
             store.themes = Theme.catalog()
             return
+        case "spotify.connect":
+            guard let id = arg else { return }
+            saveConfig("client_id", ConfigEditor.string(id), table: "spotify")
+            let spotify = self.spotify!
+            Task { await spotify.connect(clientID: id) }
+            return
         case "theme.set":
             guard let id = arg else { return }
             saveConfig("theme", ConfigEditor.string(id))

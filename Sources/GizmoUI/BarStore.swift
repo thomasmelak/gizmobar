@@ -107,6 +107,8 @@ public enum BarRequest {
     public static let spotifyLogin = "spotify.login"
     public static let spotifyLogout = "spotify.logout"
     public static func spotifyPlay(_ uri: String) -> String { "spotify.play:\(uri)" }
+    /// Saves a client ID to `[spotify]` and starts signing in.
+    public static func spotifyConnect(_ clientID: String) -> String { "spotify.connect:\(clientID)" }
     public static func setTheme(_ id: String) -> String { "theme.set:\(id)" }
     public static func setWarmth(_ v: Int) -> String { "displays.warmth:\(v)" }
     public static func setKeyboardBrightness(_ v: Int) -> String { "displays.keyboard:\(v)" }

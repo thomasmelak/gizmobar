@@ -273,6 +273,8 @@ private struct MediaPane: View {
                     .frame(minHeight: 88, maxHeight: .infinity)
                 if isSpotify && sp.configured && !sp.signedIn {
                     SpotifySignIn()
+                } else if isSpotify && !sp.configured {
+                    SpotifyConnect(tint: tint)
                 }
             }
             .frame(width: NowPlayingPopover.right)
@@ -363,6 +365,71 @@ private struct LyricsView: View {
         .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.15),
                                      .init(color: .black, location: 0.85), .init(color: .clear, location: 1)],
                              startPoint: .top, endPoint: .bottom))
+    }
+}
+
+/// Connecting Spotify without editing config: Spotify only lets apps use
+/// its Web API with a client ID of their own, so this walks through making
+/// one (two minutes, free), then signs in with it.
+private struct SpotifyConnect: View {
+    let tint: String
+    @Environment(BarStore.self) private var store
+    @State private var open = false
+    @State private var copied = false
+    @State private var problem: String?
+
+    static let redirect = "http://127.0.0.1:43821/callback"
+
+    var body: some View {
+        let t = store.theme
+        VStack(alignment: .leading, spacing: 6) {
+            PopupRow(icon: "link.badge.plus", text: "Connect Spotify",
+                     action: { withAnimation(.easeInOut(duration: 0.2)) { open.toggle() } }) {
+                Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 10))
+                    .foregroundStyle(Color(hex: t.label).opacity(0.5))
+            }
+            if open {
+                Text("Adds your playlists, the queue and likes. Spotify needs a free app of your own for that:")
+                    .font(.system(size: 10)).foregroundStyle(Color(hex: t.label).opacity(0.7))
+                    .fixedSize(horizontal: false, vertical: true)
+                step(1, "Create an app (any name, tick Web API)", button: "Open", icon: "arrow.up.right.square") {
+                    if let url = URL(string: "https://developer.spotify.com/dashboard/create") { NSWorkspace.shared.open(url) }
+                }
+                step(2, "Set its Redirect URI to " + Self.redirect, button: copied ? "Copied" : "Copy", icon: copied ? "checkmark" : "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(Self.redirect, forType: .string)
+                    copied = true
+                }
+                step(3, "Copy its Client ID, then", button: "Paste & connect", icon: "doc.on.clipboard") {
+                    let text = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    guard text.count == 32, text.allSatisfy(\.isHexDigit) else {
+                        problem = "The clipboard doesn't hold a Client ID (32 letters and digits)."
+                        return
+                    }
+                    problem = nil
+                    store.request(BarRequest.spotifyConnect(text))
+                }
+                if let problem {
+                    Text(problem).font(.system(size: 10)).foregroundStyle(Color(hex: t.label).opacity(0.6))
+                }
+            }
+        }
+    }
+
+    private func step(_ n: Int, _ text: String, button: String, icon: String, action: @escaping @MainActor () -> Void) -> some View {
+        let t = store.theme
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("\(n)").font(.system(size: 10, weight: .bold)).foregroundStyle(Color(hex: tint))
+            Text(text).font(.system(size: 10)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Label(button, systemImage: icon).font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Color(hex: tint))
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Capsule().fill(Color(hex: tint).opacity(0.15)))
+                .fixedSize()
+                .barAction(action)
+        }
+        .foregroundStyle(Color(hex: t.label))
     }
 }
 
@@ -1009,6 +1076,7 @@ struct NowPlayingStage: View {
                 trackText(track, tint, size: lyricSize * 0.9)
                 Scrubber(source: source, tint: tint)
                 Controls(source: source, tint: tint)
+                TrackExtras(source: source, track: track, tint: tint)
             }
             .frame(width: art)
             VStack(alignment: .leading, spacing: pad * 0.5) {
@@ -1038,6 +1106,7 @@ struct NowPlayingStage: View {
                     .frame(width: column)
                 Scrubber(source: source, tint: tint).frame(width: min(column, 420))
                 Controls(source: source, tint: tint).frame(width: min(column, 320))
+                TrackExtras(source: source, track: track, tint: tint).frame(width: min(column, 320))
             }
             .frame(width: area.width, height: area.height)
         }
@@ -1058,6 +1127,7 @@ struct NowPlayingStage: View {
             }
             Scrubber(source: source, tint: tint)
             Controls(source: source, tint: tint)
+            TrackExtras(source: source, track: track, tint: tint)
             AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 8)
                 .frame(maxHeight: .infinity)
         }
