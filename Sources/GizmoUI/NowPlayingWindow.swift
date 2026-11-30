@@ -2,10 +2,10 @@ import AppKit
 import SwiftUI
 import GizmoCore
 
-/// Now Playing in its own window, popped out of the popover. Drag it by its
-/// header, resize it from any edge (small is a compact card, big is the
-/// full layout), pin it to keep it above other windows on every Space.
-/// Its frame and pin are remembered.
+/// Now Playing in its own window, popped out of the popover. It shows the
+/// popover's own view (same layout, same Spotify features) and sizes to it.
+/// Drag it by any empty space; pin it to keep it above other windows on
+/// every Space. Its position and pin are remembered.
 @MainActor
 final class NowPlayingWindowController {
     static let shared = NowPlayingWindowController()
@@ -34,14 +34,21 @@ final class NowPlayingWindowController {
         state.onClose = { [weak self] in self?.close() }
         state.onFullscreen = { FullscreenController.shared.presentNowPlaying(store: store) }
 
-        let root = NowPlayingWindowView(state: state)
+        let host = NSHostingController(rootView: NowPlayingWindowView(state: state)
             .environment(store)
-            .environment(store.plugins)
-        p.contentView = NSHostingView(rootView: root)
+            .environment(store.plugins))
+        host.sizingOptions = [.preferredContentSize]
+        p.contentViewController = host
         // Remembers where you put it; the first time it opens mid-screen.
+        let size = host.view.fittingSize
         if !p.setFrameUsingName(NowPlayingPanel.autosave) {
             let screen = FullscreenController.screenUnderPointer()?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-            p.setFrame(NSRect(x: screen.midX - 230, y: screen.midY - 150, width: 460, height: 300), display: false)
+            p.setFrame(NSRect(x: screen.midX - size.width / 2, y: screen.midY - size.height / 2,
+                              width: size.width, height: size.height), display: false)
+        } else {
+            // Keep the saved top left corner; the size is the content's.
+            let top = p.frame.maxY
+            p.setFrame(NSRect(x: p.frame.minX, y: top - size.height, width: size.width, height: size.height), display: false)
         }
         p.setFrameAutosaveName(NowPlayingPanel.autosave)
         p.applyPin(state.pinned)
@@ -70,7 +77,7 @@ final class NowPlayingPanel: NSPanel {
 
     init() {
         super.init(contentRect: .zero,
-                   styleMask: [.titled, .resizable, .fullSizeContentView, .nonactivatingPanel],
+                   styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
@@ -82,7 +89,6 @@ final class NowPlayingPanel: NSPanel {
         isReleasedWhenClosed = false
         isMovableByWindowBackground = false
         becomesKeyOnlyIfNeeded = true
-        minSize = NSSize(width: 360, height: 230)
     }
 
     /// Pinned: floats above normal windows on every Space, full screen apps
@@ -98,53 +104,34 @@ final class NowPlayingPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// The popover's view with the popover's chrome, in a window.
 private struct NowPlayingWindowView: View {
     let state: NowPlayingWindowState
     @Environment(BarStore.self) private var store
 
     var body: some View {
         let t = store.theme
-        GeometryReader { geo in
-            let header: CGFloat = 40
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Image(systemName: "music.note").font(.system(size: 13, weight: .light))
-                    Text(store.shownSource.map { "Now Playing · \($0.name)" } ?? "Now Playing")
-                        .font(.custom(t.font, size: t.fontSize).weight(.semibold))
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    if geo.size.width >= 620 && geo.size.height >= 400 { NowPlayingLayoutSwitch() }
-                    LyricsToggle()
-                    ChromeButton(icon: state.pinned ? "pin.fill" : "pin",
-                                 help: state.pinned ? "Unpin" : "Keep on top on every Space", active: state.pinned) {
-                        state.pinned.toggle()
-                        state.onPin?(state.pinned)
-                    }
-                    ChromeButton(icon: "arrow.up.left.and.arrow.down.right", help: "Full screen") { state.onFullscreen?() }
-                    ChromeButton(icon: "xmark", help: "Close") { state.onClose?() }
-                }
-                .foregroundStyle(Color(hex: t.accent))
-                .padding(.horizontal, 12)
-                .frame(height: header)
-                .background(WindowDragArea())
-                NowPlayingStage(size: CGSize(width: geo.size.width, height: max(geo.size.height - header, 100)))
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
+        let shape = RoundedRectangle(cornerRadius: t.cornerRadius + 4, style: .continuous)
+        NowPlayingPopover(window: state)
+            .padding(12)
             .background {
                 ZStack {
-                    GlassBackground(cornerRadius: 14, enabled: store.config.bar.glass)
-                    Color(hex: t.popupBackground).opacity(0.6)
+                    WindowDragArea()
+                    GlassBackground(cornerRadius: t.cornerRadius + 4, enabled: store.config.bar.glass)
+                        .allowsHitTesting(false)
+                    shape.fill(Color(hex: t.popupBackground)).allowsHitTesting(false)
                 }
+                .clipShape(shape)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color(hex: t.popupBorder).opacity(0.6), lineWidth: 1))
-        }
-        .ignoresSafeArea()
+            .overlay { shape.strokeBorder(Color(hex: t.popupBorder).opacity(0.6), lineWidth: 1).allowsHitTesting(false) }
+            .font(.custom(t.font, size: t.fontSize))
+            .foregroundStyle(Color(hex: t.label))
+            .fixedSize()
+            .ignoresSafeArea()
     }
 }
 
-/// The header's empty space drags the window.
+/// Empty space in the window drags it.
 private struct WindowDragArea: NSViewRepresentable {
     final class DragView: NSView {
         override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }

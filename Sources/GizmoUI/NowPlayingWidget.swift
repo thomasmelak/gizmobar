@@ -156,6 +156,10 @@ struct RightClickArea: NSViewRepresentable {
 }
 
 struct NowPlayingPopover: View {
+    /// Set when shown in the detached window: the header gets the window's
+    /// pin and close buttons instead of "open in a window". Everything else
+    /// is the same view as the popover.
+    var window: NowPlayingWindowState? = nil
     @Environment(BarStore.self) private var store
 
     /// Art and controls on the left, lyrics and the visualizer on the right.
@@ -168,19 +172,11 @@ struct NowPlayingPopover: View {
         if let shown = store.shownSource {
             VStack(alignment: .leading, spacing: 10) {
                 PopupHeader(icon: "music.note", title: "Now Playing", action: {
-                    PopoverController.shared.close()
+                    if window == nil { PopoverController.shared.close() }
                     if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: shown.id) {
                         NSWorkspace.shared.openApplication(at: url, configuration: .init())
                     }
-                }, accessories: AnyView(HStack(spacing: 6) {
-                    LyricsToggle()
-                    ChromeButton(icon: "macwindow.on.rectangle", help: "Open in a window") {
-                        NowPlayingWindowController.shared.show(store: store)
-                    }
-                    ChromeButton(icon: "arrow.up.left.and.arrow.down.right", help: "Full screen") {
-                        FullscreenController.shared.presentNowPlaying(store: store)
-                    }
-                })) {
+                }, accessories: accessories) {
                     // The app that's playing; click the header to open it.
                     HStack(spacing: 6) {
                         Text(shown.name).font(.system(size: 11)).foregroundStyle(Color(hex: t.label).opacity(0.7))
@@ -209,7 +205,36 @@ struct NowPlayingPopover: View {
             }
             .frame(width: Self.left + Self.gap + Self.right)
             .animation(.easeInOut(duration: 0.35), value: shown.id)
+        } else if window != nil {
+            // The window stays open between tracks.
+            VStack(alignment: .leading, spacing: 10) {
+                PopupHeader(icon: "music.note", title: "Now Playing", action: nil, accessories: accessories) { EmptyView() }
+                Text("Nothing playing").foregroundStyle(Color(hex: t.label).opacity(0.7))
+            }
+            .frame(width: Self.left + Self.gap + Self.right, alignment: .leading)
         }
+    }
+
+    private var accessories: AnyView {
+        AnyView(HStack(spacing: 6) {
+            LyricsToggle()
+            if let window {
+                ChromeButton(icon: window.pinned ? "pin.fill" : "pin",
+                             help: window.pinned ? "Unpin" : "Keep on top on every Space", active: window.pinned) {
+                    window.pinned.toggle()
+                    window.onPin?(window.pinned)
+                }
+                ChromeButton(icon: "arrow.up.left.and.arrow.down.right", help: "Full screen") { window.onFullscreen?() }
+                ChromeButton(icon: "xmark", help: "Close") { window.onClose?() }
+            } else {
+                ChromeButton(icon: "macwindow.on.rectangle", help: "Open in a window") {
+                    NowPlayingWindowController.shared.show(store: store)
+                }
+                ChromeButton(icon: "arrow.up.left.and.arrow.down.right", help: "Full screen") {
+                    FullscreenController.shared.presentNowPlaying(store: store)
+                }
+            }
+        })
     }
 }
 
@@ -984,7 +1009,7 @@ struct NowPlayingLayoutSwitch: View {
     }
 }
 
-/// Now Playing at any size: the full screen view and the detached window.
+/// Now Playing at any size: the full screen view.
 /// Small windows get a compact card; bigger ones the chosen layout.
 struct NowPlayingStage: View {
     var size: CGSize
