@@ -188,7 +188,7 @@ client_id = "your client id"
 ```
 
 Open the Now Playing popover on a Spotify track and choose **Sign in to
-Spotify**. The refresh token is kept in the login Keychain.
+Spotify**. The refresh token is kept in `~/Library/Application Support/Gizmobar/spotify-token`, readable only by you (no Keychain prompts).
 
 ## Configuration
 

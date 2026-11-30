@@ -4,12 +4,12 @@ import CryptoKit
 import Foundation
 import GizmoCore
 import Network
-import Security
 
 /// Spotify's Web API, after signing in once in the browser (Authorization
 /// Code with PKCE, so no client secret). Fills the up-next side of the
 /// album art carousel from the player queue, lists your playlists, and
-/// plays one on request. The refresh token lives in the login Keychain.
+/// plays one on request. The refresh token lives in a file only you can read
+/// (see `TokenFile`).
 public actor SpotifyProvider: Provider {
     public nonisolated let id = "spotify"
     private var bus: EventBus?
@@ -22,7 +22,7 @@ public actor SpotifyProvider: Provider {
     private var state: String?
     private var lastTrackKey: String?
     private var watch: Task<Void, Never>?
-    private let keychain = Keychain(service: "io.thomasmelak.gizmobar.spotify")
+    private let tokenFile = TokenFile(url: GizmoPaths.stateDir.appendingPathComponent("spotify-token"))
 
     static let spotifyApp = "com.spotify.client"
     static let scopes = [
@@ -44,7 +44,7 @@ public actor SpotifyProvider: Provider {
     public func start(bus: EventBus) async {
         self.bus = bus
         status.configured = settings.isConfigured
-        if let refresh = keychain.read(), settings.isConfigured {
+        if let refresh = storedRefreshToken(), settings.isConfigured {
             token = Token(access: "", refresh: refresh, expires: .distantPast)
             status.signedIn = true
             await loadAccount()
@@ -148,7 +148,7 @@ public actor SpotifyProvider: Provider {
     }
 
     public func logout() async {
-        keychain.delete()
+        tokenFile.delete()
         token = nil
         status = SpotifyStatus(configured: settings.isConfigured)
         await media?.setUpNext(Self.spotifyApp, nil)
@@ -238,8 +238,14 @@ public actor SpotifyProvider: Provider {
         let refresh = json["refresh_token"] as? String ?? token?.refresh ?? ""
         let expiresIn = json["expires_in"] as? Double ?? 3600
         token = Token(access: access, refresh: refresh, expires: Date().addingTimeInterval(expiresIn - 60))
-        if !refresh.isEmpty { keychain.write(refresh) }
+        if !refresh.isEmpty { tokenFile.write(refresh) }
     }
+
+    /// The saved refresh token. Older builds kept it in the Keychain, whose
+    /// access is tied to the app's code signature, so rebuilds and updates
+    /// asked for permission again. That copy is never touched (touching it
+    /// is what prompts); signing in once more writes the file.
+    private func storedRefreshToken() -> String? { tokenFile.read() }
 
     /// A fresh access token, refreshing it when it has expired.
     private func accessToken() async -> String? {
@@ -380,33 +386,28 @@ public actor SpotifyProvider: Provider {
 
 enum SpotifyError: Error { case http(Int) }
 
-/// One generic password in the login Keychain.
-struct Keychain: Sendable {
-    let service: String
-    var account = "refresh-token"
-
-    private var query: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
-    }
+/// A secret in a file readable only by you (mode 0600), in Gizmobar's
+/// Application Support folder.
+struct TokenFile: Sendable {
+    let url: URL
 
     func read() -> String? {
-        var q = query
-        q[kSecReturnData as String] = true
-        q[kSecMatchLimit as String] = kSecMatchLimitOne
-        var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        guard let s = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
     }
 
     func write(_ value: String) {
-        let data = Data(value.utf8)
-        if SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecItemNotFound {
-            var q = query
-            q[kSecValueData as String] = data
-            SecItemAdd(q as CFDictionary, nil)
+        let fm = FileManager.default
+        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if !fm.fileExists(atPath: url.path) {
+            fm.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
         }
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try? Data(value.utf8).write(to: url)
     }
 
-    func delete() { SecItemDelete(query as CFDictionary) }
+    func delete() { try? FileManager.default.removeItem(at: url) }
 }
+
 #endif
