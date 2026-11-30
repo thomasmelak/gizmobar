@@ -333,7 +333,7 @@ final class VisualizerRenderer {
 
         let mvp = Self.fitted(r, aspect: viewport.x / max(viewport.y, 1), margin: SIMD2(4, 4) / viewport * 2)
         var u = Uniforms(mvp: mvp, c0: colors[0], c1: colors[1], c2: colors[2], viewport: viewport,
-                         width: r.width, height: r.height, gap: r.gap, lineWidth: r.lineWidth * scale,
+                         width: r.width, height: r.height, gap: r.gap, lineWidth: r.lineWidth * scale * (1 + pulse * 0.6),
                          rows: UInt32(rows), points: UInt32(p), head: UInt32(head), opacity: config.opacity, pulse: pulse)
         let stride = MemoryLayout<Uniforms>.stride
         enc.setVertexBytes(&u, length: stride, index: 0)
@@ -541,7 +541,7 @@ final class VisualizerRenderer {
         return o;
     }
     fragment float4 glow_fragment(Glow in [[stage_in]], constant Uniforms& u [[buffer(0)]]) {
-        float a = in.v * in.v * 0.38 * (1.0 + u.pulse * 0.8) * u.opacity;
+        float a = min(in.v * in.v * 0.38 * (1.0 + u.pulse * 2.5), 1.0) * u.opacity;
         return float4(in.color * a, a * 0.7);
     }
 
@@ -567,7 +567,8 @@ final class VisualizerRenderer {
         float t = float(row) / float(u.rows);
         float uu = abs(float(p) / float(u.points - 1) * 2.0 - 1.0);
         o.color = pal(u, uu * 0.9 + t * 0.3);
-        o.alpha = min(pow(1.0 - t, 1.6) * (row == 0 ? 1.0 : 0.75) * (1.0 + u.pulse * 0.35), 1.0) * u.opacity;
+        o.alpha = min(pow(1.0 - t, 1.6) * (row == 0 ? 1.0 : 0.75) * (1.0 + u.pulse), 1.0) * u.opacity;
+        o.color = mix(o.color, float3(1.0), u.pulse * 0.35);
         o.edge = side * extent;
         return o;
     }

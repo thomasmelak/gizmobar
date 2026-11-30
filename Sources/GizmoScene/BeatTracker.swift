@@ -14,7 +14,7 @@ public final class BeatTracker {
     /// The detected tempo, or nil while there's no steady beat (just
     /// started, silence, ambient music, speech).
     public private(set) var bpm: Double?
-    /// 1 on a detected beat, falling to 0 within a quarter second.
+    /// 1 on a detected beat, falling to 0 within 0.4 s.
     public private(set) var pulse: Float = 0
 
     private var env = [Float](repeating: 0, count: span)
@@ -38,7 +38,7 @@ public final class BeatTracker {
         let flux = max(0, e - lastEnergy)
         lastEnergy = e
 
-        pulse = max(0, pulse - Float(dt * 4))
+        pulse = max(0, pulse - Float(dt * 2.5))
         sinceBeat += dt
         let minGap = (bpm.map { 60 / $0 } ?? 0.33) * 0.6
         if flux > 0.05, flux > fluxMean + 1.5 * fluxVar.squareRoot(), sinceBeat > minGap {
