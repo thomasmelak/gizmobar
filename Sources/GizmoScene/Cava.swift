@@ -27,6 +27,8 @@ public final class CavaAnalyzer {
     public private(set) var bars: [Float]
     /// The sensitivity auto-sens settled on (starts at 1).
     public private(set) var sensitivity: Float = 1
+    /// Tempo and beats, from the bass bars.
+    public let beat = BeatTracker()
 
     private var sensInit = true
     private var mem: [Float]
@@ -64,6 +66,7 @@ public final class CavaAnalyzer {
         let fps = Float(1 / max(dt, 1.0 / 240))
         guard playing, let source else {
             process(silenceFps: fps)
+            beat.feed(energy: 0, dt: dt)
             return
         }
         let sr = hub.source(source)?.sampleRate ?? 0
@@ -78,19 +81,28 @@ public final class CavaAnalyzer {
                 // would blow the noise up to full height.
                 if hub.source(source)?.isAudible(window: 0.3) == true {
                     analyze(bass: bass)
+                    beat.feed(energy: bassEnergy, dt: dt)
                     process(fps: fps)
                 } else {
                     process(silenceFps: fps)
+                    beat.feed(energy: 0, dt: dt)
                 }
                 return
             }
         }
+        beat.feed(energy: 0, dt: dt)
         if fakeWhenMissing {
             fakeStep(dt: dt)
             bars = fake
         } else {
             process(silenceFps: fps)
         }
+    }
+
+    /// The lowest quarter of the bars, before sensitivity: kicks and bass.
+    private var bassEnergy: Float {
+        let n = max(1, raw.count / 4)
+        return raw.prefix(n).reduce(0, +) / Float(n)
     }
 
     /// Runs one frame on `samples` (mono, newest last, at least the long
