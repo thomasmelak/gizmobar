@@ -332,7 +332,7 @@ enum KeyboardBacklight {
     }
 
     /// The built-in keyboard's backlight id (usually 1).
-    nonisolated(unsafe) private static let keyboardID: UInt64? = {
+    private static let keyboardID: UInt64? = {
         guard let client, client.responds(to: Selector(("copyKeyboardBacklightIDs"))),
               let ids = client.perform(Selector(("copyKeyboardBacklightIDs")))?.takeRetainedValue() as? [NSNumber],
               !ids.isEmpty else { return nil }
