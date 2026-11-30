@@ -114,6 +114,7 @@ private struct NowPlayingWindowView: View {
                         .lineLimit(1)
                     Spacer(minLength: 8)
                     if geo.size.width >= 620 && geo.size.height >= 400 { NowPlayingLayoutSwitch() }
+                    LyricsToggle()
                     ChromeButton(icon: state.pinned ? "pin.fill" : "pin",
                                  help: state.pinned ? "Unpin" : "Keep on top on every Space", active: state.pinned) {
                         state.pinned.toggle()

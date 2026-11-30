@@ -173,6 +173,7 @@ struct NowPlayingPopover: View {
                         NSWorkspace.shared.openApplication(at: url, configuration: .init())
                     }
                 }, accessories: AnyView(HStack(spacing: 6) {
+                    LyricsToggle()
                     ChromeButton(icon: "macwindow.on.rectangle", help: "Open in a window") {
                         NowPlayingWindowController.shared.show(store: store)
                     }
@@ -219,6 +220,7 @@ private struct MediaPane: View {
     let track: MediaTrack
     @Environment(BarStore.self) private var store
     @State private var tab: Tab = .lyrics
+    @AppStorage(LyricsToggle.key) private var showLyrics = true
 
     enum Tab { case lyrics, playlists }
 
@@ -263,6 +265,8 @@ private struct MediaPane: View {
                 }
                 if showPlaylists {
                     PlaylistList(tint: tint)
+                } else if !showLyrics {
+                    EmptyView()
                 } else if let lyrics, lyrics.instrumental {
                     Label("Instrumental", systemImage: "music.quarternote.3")
                         .foregroundStyle(Color(hex: t.label).opacity(0.7))
@@ -949,6 +953,21 @@ enum NowPlayingLayout: String, CaseIterable {
     var help: String { self == .sideBySide ? "Side by side" : "Centered" }
 }
 
+/// Shows or hides lyrics everywhere Now Playing appears (popover, window,
+/// full screen). Hidden, the visualizer takes their space.
+struct LyricsToggle: View {
+    static let key = "nowPlaying.showLyrics"
+    var size: CGFloat = 22
+    @AppStorage(LyricsToggle.key) private var show = true
+
+    var body: some View {
+        ChromeButton(icon: show ? "quote.bubble.fill" : "quote.bubble",
+                     help: show ? "Hide lyrics" : "Show lyrics", size: size, active: show) {
+            withAnimation(.easeInOut(duration: 0.3)) { show.toggle() }
+        }
+    }
+}
+
 /// Picks the layout; remembered for full screen and the window alike.
 struct NowPlayingLayoutSwitch: View {
     @AppStorage("nowPlaying.layout") private var layout = NowPlayingLayout.sideBySide.rawValue
@@ -972,6 +991,7 @@ struct NowPlayingStage: View {
     var fullscreen = false
     @Environment(BarStore.self) private var store
     @AppStorage("nowPlaying.layout") private var layoutRaw = NowPlayingLayout.sideBySide.rawValue
+    @AppStorage(LyricsToggle.key) private var showLyrics = true
 
     private var layout: NowPlayingLayout { NowPlayingLayout(rawValue: layoutRaw) ?? .sideBySide }
 
@@ -987,6 +1007,7 @@ struct NowPlayingStage: View {
                         Image(systemName: "music.note").font(.system(size: 16, weight: .light))
                         Text(title).font(.custom(t.font, size: t.fontSize + 2).weight(.semibold))
                         NowPlayingLayoutSwitch().padding(.leading, 8)
+                        LyricsToggle(size: 26)
                         Spacer()
                     }
                     .foregroundStyle(Color(hex: t.accent))
@@ -1080,9 +1101,15 @@ struct NowPlayingStage: View {
             }
             .frame(width: art)
             VStack(alignment: .leading, spacing: pad * 0.5) {
-                lyrics(source, track, tint, fontSize: lyricSize, height: nil, centered: false)
-                AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 14)
-                    .frame(height: area.height * 0.22)
+                if showLyrics {
+                    lyrics(source, track, tint, fontSize: lyricSize, height: nil, centered: false)
+                    AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 14)
+                        .frame(height: area.height * 0.22)
+                } else {
+                    // No lyrics: the terrain takes the whole column.
+                    AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 14)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -1095,15 +1122,18 @@ struct NowPlayingStage: View {
         let lyricSize = max(min(area.height / 32, 24), 14)
         let column = min(max(art * 1.6, 360), area.width * 0.8)
         return ZStack(alignment: .bottom) {
-            AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], opacity: 0.45)
-                .frame(width: area.width, height: area.height * 0.38)
+            AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint],
+                            opacity: showLyrics ? 0.45 : 0.75)
+                .frame(width: area.width, height: area.height * (showLyrics ? 0.38 : 0.65))
             VStack(spacing: 12) {
                 ArtView(path: track.artworkPath, key: track.key, tint: tint, size: art) {
                     store.request(BarRequest.mediaToggle)
                 }
                 trackText(track, tint, size: lyricSize, centered: true)
-                lyrics(source, track, tint, fontSize: lyricSize, height: lyricSize * 5.2, centered: true)
-                    .frame(width: column)
+                if showLyrics {
+                    lyrics(source, track, tint, fontSize: lyricSize, height: lyricSize * 5.2, centered: true)
+                        .frame(width: column)
+                }
                 Scrubber(source: source, tint: tint).frame(width: min(column, 420))
                 Controls(source: source, tint: tint).frame(width: min(column, 320))
                 TrackExtras(source: source, track: track, tint: tint).frame(width: min(column, 320))
@@ -1121,7 +1151,9 @@ struct NowPlayingStage: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     trackText(track, tint, size: 14)
-                    lyrics(source, track, tint, fontSize: 13, height: nil, centered: false)
+                    if showLyrics {
+                        lyrics(source, track, tint, fontSize: 13, height: nil, centered: false)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: art, alignment: .topLeading)
             }
