@@ -1119,31 +1119,34 @@ struct NowPlayingStage: View {
     }
 
     private func stage(_ source: MediaSource, _ track: MediaTrack, _ tint: String, _ area: CGSize) -> some View {
-        let art = min(area.height * 0.4, area.width * 0.4)
         let lyricSize = max(min(area.height / 32, 24), 14)
-        let column = min(max(art * 1.6, 360), area.width * 0.8)
         if !showLyrics {
             return AnyView(stageWide(source, track, tint, area, textSize: lyricSize))
         }
-        return AnyView(ZStack(alignment: .bottom) {
-            AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint],
-                            opacity: showLyrics ? 0.45 : 0.75)
-                .frame(width: area.width, height: area.height * (showLyrics ? 0.38 : 0.65))
+        // Content stacks above the visualizer rather than over it; the art
+        // shrinks so lyrics, scrubber, controls and extras always fit.
+        let vizHeight = area.height * 0.25
+        let fixed = lyricSize * 5.2 + lyricSize * 2.6 + 190
+        let art = max(min(area.height - vizHeight - fixed - 40, area.width * 0.4, area.height * 0.4), 64)
+        let column = min(max(art * 1.6, 360), area.width * 0.8)
+        return AnyView(VStack(spacing: 0) {
             VStack(spacing: 12) {
                 ArtView(path: track.artworkPath, key: track.key, tint: tint, size: art) {
                     store.request(BarRequest.mediaToggle)
                 }
                 trackText(track, tint, size: lyricSize, centered: true)
-                if showLyrics {
-                    lyrics(source, track, tint, fontSize: lyricSize, height: lyricSize * 5.2, centered: true)
-                        .frame(width: column)
-                }
+                lyrics(source, track, tint, fontSize: lyricSize, height: lyricSize * 5.2, centered: true)
+                    .frame(width: column)
                 Scrubber(source: source, tint: tint).frame(width: min(column, 420))
                 Controls(source: source, tint: tint).frame(width: min(column, 320))
                 TrackExtras(source: source, track: track, tint: tint).frame(width: min(column, 320))
             }
-            .frame(width: area.width, height: area.height)
-        })
+            .frame(width: area.width, height: max(area.height - vizHeight, 0))
+            AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint],
+                            opacity: 0.6)
+                .frame(width: area.width, height: vizHeight)
+        }
+        .frame(width: area.width, height: area.height))
     }
 
     /// Stage layout with lyrics hidden: art and controls sit side by side in the
