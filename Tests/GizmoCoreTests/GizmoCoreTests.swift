@@ -792,6 +792,15 @@ struct AutoHideTests {
 }
 
 @Suite struct AudioFrameHubTests {
+    @Test func faintAudioIsHeardButNotAudible() {
+        let hub = AudioFrameHub()
+        hub.write(source: "a", samples: [Float](repeating: 5e-4, count: 256), sampleRate: 48_000)
+        #expect(hub.source("a")?.isActive() == true)
+        #expect(hub.source("a")?.isAudible() == false)
+        hub.write(source: "a", samples: [Float](repeating: 0.05, count: 256), sampleRate: 48_000)
+        #expect(hub.source("a")?.isAudible() == true)
+    }
+
     @Test func readsLatestSamplesOldestFirst() {
         let hub = AudioFrameHub()
         hub.write(source: "a", samples: (0..<10).map(Float.init), sampleRate: 48_000)

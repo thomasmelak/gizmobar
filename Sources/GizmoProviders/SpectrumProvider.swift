@@ -26,6 +26,7 @@ public actor SpectrumProvider: Provider {
     /// Taps by app bundle ID.
     private var taps: [String: AnyObject] = [:]
     private var tapProcesses: [String: Set<AudioObjectID>] = [:]
+    private var tapOpened: [String: Date] = [:]
     private var retryAfter: [String: Date] = [:]
     private var known: [String: AudioSource] = [:]
     private var lastPublished: [AudioSource] = []
@@ -101,17 +102,30 @@ public actor SpectrumProvider: Provider {
             active[app, default: []].insert(p.object)
         }
 
+        // An open output stream isn't sound (Zoom keeps one open for a
+        // whole call): with a tap, the app plays only while it's audible.
+        var playing: Set<String> = []
         for (id, objects) in active {
-            known[id] = AudioSource(id: id, name: apps.name(id), isActive: true, lastHeard: now)
             if tapProcesses[id] != objects { openTap(id, objects) }
+            if isAudible(id, now: now) {
+                playing.insert(id)
+                known[id] = AudioSource(id: id, name: apps.name(id), isActive: true, lastHeard: now)
+            }
         }
-        for (id, var s) in known where active[id] == nil {
+        for (id, var s) in known where !playing.contains(id) {
             s.isActive = false
             known[id] = s
-            if taps[id] != nil, now.timeIntervalSince(s.lastHeard) > Self.linger { closeTap(id) }
+            if active[id] == nil, taps[id] != nil, now.timeIntervalSince(s.lastHeard) > Self.linger { closeTap(id) }
         }
         known = known.filter { $0.value.isActive || now.timeIntervalSince($0.value.lastHeard) <= 600 }
         await publishSources()
+    }
+
+    /// Without a tap (or just after opening one) there's nothing to measure,
+    /// so a running output stream counts.
+    private func isAudible(_ id: String, now: Date) -> Bool {
+        guard taps[id] != nil, let opened = tapOpened[id], now.timeIntervalSince(opened) > 1.5 else { return true }
+        return AudioFrameHub.shared.source(id)?.isAudible(at: now, window: 2) ?? false
     }
 
     @available(macOS 14.2, *)
@@ -123,6 +137,7 @@ public actor SpectrumProvider: Provider {
             try t.start()
             taps[id] = t
             tapProcesses[id] = objects
+            tapOpened[id] = Date()
             retryAfter[id] = nil
         } catch {
             retryAfter[id] = Date().addingTimeInterval(30)
@@ -134,6 +149,7 @@ public actor SpectrumProvider: Provider {
         if #available(macOS 14.2, *), let t = taps[id] as? AudioTap { t.stop() }
         taps[id] = nil
         tapProcesses[id] = nil
+        tapOpened[id] = nil
     }
 
     private func publishSources() async {

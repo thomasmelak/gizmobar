@@ -13,6 +13,9 @@ public final class AudioFrameHub: @unchecked Sendable {
     public static let capacity = 8192
     /// RMS below this counts as silence (about -80 dB).
     public static let silence: Float = 1e-4
+    /// RMS below this is too faint to hear (about -60 dB): an app holding
+    /// its output open, a call's comfort noise. It doesn't count as playing.
+    public static let audible: Float = 1e-3
 
     /// A source heard recently, for lists and pickers.
     public struct Source: Sendable, Equatable, Identifiable {
@@ -27,10 +30,17 @@ public final class AudioFrameHub: @unchecked Sendable {
         public var lastHeard: Date
         /// Last time anything was written, silent or not.
         public var lastWrite: Date
+        /// Last time the source was loud enough to hear.
+        public var lastAudible: Date = .distantPast
 
         /// Above silence within the last `window` seconds.
         public func isActive(at date: Date = Date(), window: TimeInterval = 0.5) -> Bool {
             date.timeIntervalSince(lastHeard) < window
+        }
+
+        /// Loud enough to hear within the last `window` seconds.
+        public func isAudible(at date: Date = Date(), window: TimeInterval = 0.5) -> Bool {
+            date.timeIntervalSince(lastAudible) < window
         }
     }
 
@@ -94,6 +104,7 @@ public final class AudioFrameHub: @unchecked Sendable {
         ring.info.sampleRate = sampleRate
         ring.info.lastWrite = now
         if rms > Self.silence { ring.info.lastHeard = now }
+        if rms > Self.audible { ring.info.lastAudible = now }
     }
 
     /// Convenience for arrays.

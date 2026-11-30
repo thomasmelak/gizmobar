@@ -74,8 +74,14 @@ public final class CavaAnalyzer {
             if w.written == lastWritten { staleFor += dt } else { staleFor = 0 }
             lastWritten = w.written
             if staleFor < 0.25 {
-                analyze(bass: bass)
-                process(fps: fps)
+                // Too faint to hear: draw silence, or auto-sensitivity
+                // would blow the noise up to full height.
+                if hub.source(source)?.isAudible(window: 0.3) == true {
+                    analyze(bass: bass)
+                    process(fps: fps)
+                } else {
+                    process(silenceFps: fps)
+                }
                 return
             }
         }

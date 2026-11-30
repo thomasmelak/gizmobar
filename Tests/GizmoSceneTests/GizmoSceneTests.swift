@@ -179,6 +179,19 @@ struct SceneOptionsTests {
         #expect(cava.isSettled)
     }
 
+    @Test func faintAudioDrawsNothing() {
+        // An app holding its output open writes near-silence (Zoom between
+        // speakers). Auto-sensitivity must not blow it up into bars.
+        let hub = AudioFrameHub()
+        let cava = CavaAnalyzer(bars: 16)
+        let faint = sine(1_000).prefix(800).map { $0 * 1e-3 }
+        for _ in 0..<240 {
+            hub.write(source: "zoom", samples: Array(faint), sampleRate: 48_000)
+            cava.update(source: "zoom", playing: true, dt: 1.0 / 60, hub: hub, fakeWhenMissing: true)
+        }
+        #expect((cava.bars.max() ?? 1) < 0.01)
+    }
+
     @Test func binPlanIsOrderedAndInRange() {
         let s = CavaAnalyzer.Settings(bars: 32)
         let plan = CavaAnalyzer.plan(settings: s, sampleRate: 48_000, bassSize: 4096, trebleSize: 1024)
