@@ -87,6 +87,9 @@ enabled = true         # from lrclib.net (sends title, artist, album and length)
 #                      # http://127.0.0.1:43821/callback; adds the up-next queue
 #                      # and your playlists to the Now Playing popover
 # port = 43821
+# pins = [             # playlists, albums or artists as one-click tiles in the
+#   "https://open.spotify.com/playlist/...",   # Now Playing popover (Playlists
+# ]                    # tab); no client_id needed
 
 [plugins.status-pet]
 charging = true        # sits with a cable while charging; false turns that off

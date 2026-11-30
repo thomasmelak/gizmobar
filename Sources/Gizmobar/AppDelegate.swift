@@ -168,6 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case BarRequest.mediaRepeat: await media.send(.repeat)
             case "media.seek": if let v = arg.flatMap(Double.init) { await media.seek(v) }
             case "media.select": if let id = arg { await media.select(id) }
+            case "media.volume": if let v = arg.flatMap(Int.init) { await media.setAppVolume(v) }
             case BarRequest.spotifyLogin: await spotify.login()
             case BarRequest.spotifyLogout: await spotify.logout()
             case "spotify.play": if let uri = arg { await spotify.play(uri) }

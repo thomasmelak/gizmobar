@@ -102,6 +102,8 @@ public enum BarRequest {
     public static let mediaRepeat = "media.repeat"
     public static func mediaSeek(_ seconds: Double) -> String { "media.seek:\(seconds)" }
     public static func mediaSelect(_ id: String) -> String { "media.select:\(id)" }
+    /// The player's own volume (Spotify or Music), 0...100.
+    public static func mediaVolume(_ v: Int) -> String { "media.volume:\(v)" }
     public static let spotifyLogin = "spotify.login"
     public static let spotifyLogout = "spotify.logout"
     public static func spotifyPlay(_ uri: String) -> String { "spotify.play:\(uri)" }

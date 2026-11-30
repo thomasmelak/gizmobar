@@ -74,6 +74,8 @@ public struct MediaTrack: Sendable, Equatable, Codable {
     public var artColor: String?
     /// A few distinct colors from the art, most common first, for gradients.
     public var artGradient: [String]?
+    /// The player's ID for the track (a Spotify URI), when it has one.
+    public var uri: String?
 
     public init(title: String, artist: String = "", album: String = "", duration: Double? = nil,
                 elapsed: Double? = nil, elapsedAt: Date? = nil, artworkPath: String? = nil, artColor: String? = nil, artGradient: [String]? = nil) {
@@ -137,6 +139,8 @@ public struct MediaSource: Sendable, Equatable, Codable, Identifiable {
     public var previous: [TrackCard]?
     /// What plays next, when the player says (Spotify, signed in).
     public var upNext: [TrackCard]?
+    /// The player's own volume, 0...100 (Spotify and Music).
+    public var volume: Int?
 
     public init(id: String, name: String, state: State, track: MediaTrack? = nil, shuffle: Bool? = nil, repeatMode: Repeat? = nil) {
         self.id = id

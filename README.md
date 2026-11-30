@@ -167,6 +167,16 @@ windows on every Space. It reopens where you left it.
 
 ### Spotify
 
+Without signing in, the popover has Spotify's own volume (Music's too),
+copies the song's link, finds its artist or album in Spotify, and plays a
+Spotify link you've copied. Pinned playlists, albums or artists show as
+one-click tiles under **Playlists**:
+
+```toml
+[spotify]
+pins = ["https://open.spotify.com/playlist/..."]
+```
+
 Signing in adds the up-next queue beside the album art and your playlists
 to the popover. Create an app at
 [developer.spotify.com](https://developer.spotify.com/dashboard) with the

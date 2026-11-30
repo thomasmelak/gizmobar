@@ -227,8 +227,10 @@ private struct MediaPane: View {
         let tint = track.artColor ?? t.accent
         let lyrics = store.snapshot.lyrics.flatMap { $0.key == track.key ? $0 : nil }
         let sp = store.snapshot.spotify
-        let spotify = source.id == "com.spotify.client" && sp.configured
-        let showPlaylists = spotify && sp.signedIn && tab == .playlists
+        let isSpotify = source.id == "com.spotify.client"
+        // Playlists: yours once signed in, plus `[spotify] pins` without.
+        let hasPlaylists = isSpotify && (sp.signedIn || !sp.pinned.isEmpty)
+        let showPlaylists = hasPlaylists && tab == .playlists
         HStack(alignment: .top, spacing: NowPlayingPopover.gap) {
             VStack(alignment: .leading, spacing: 10) {
                 // Neighbors only when the player shares its real queue;
@@ -251,11 +253,12 @@ private struct MediaPane: View {
                 .transition(.opacity)
                 Scrubber(source: source, tint: tint)
                 Controls(source: source, tint: tint)
+                TrackExtras(source: source, track: track, tint: tint)
             }
             .frame(width: NowPlayingPopover.left)
 
             VStack(alignment: .leading, spacing: 10) {
-                if spotify && sp.signedIn {
+                if hasPlaylists {
                     PaneTabs(tab: $tab, tint: tint, user: sp.user)
                 }
                 if showPlaylists {
@@ -268,7 +271,7 @@ private struct MediaPane: View {
                 }
                 AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 10)
                     .frame(minHeight: 88, maxHeight: .infinity)
-                if spotify && !sp.signedIn {
+                if isSpotify && sp.configured && !sp.signedIn {
                     SpotifySignIn()
                 }
             }
@@ -387,16 +390,107 @@ private struct PlaylistList: View {
 
     var body: some View {
         let t = store.theme
+        let sp = store.snapshot.spotify
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(store.snapshot.spotify.playlists) { p in
+                if !sp.pinned.isEmpty, !sp.playlists.isEmpty { heading("Pinned", t) }
+                ForEach(sp.pinned) { p in
                     PlaylistRow(playlist: p, tint: tint)
                 }
-                PopupRow(icon: "rectangle.portrait.and.arrow.right", text: "Sign out of Spotify", color: t.workspaceIcon,
-                         action: { store.request(BarRequest.spotifyLogout) })
+                if !sp.pinned.isEmpty, !sp.playlists.isEmpty { heading("Your playlists", t) }
+                ForEach(sp.playlists) { p in
+                    PlaylistRow(playlist: p, tint: tint)
+                }
+                if sp.signedIn {
+                    PopupRow(icon: "rectangle.portrait.and.arrow.right", text: "Sign out of Spotify", color: t.workspaceIcon,
+                             action: { store.request(BarRequest.spotifyLogout) })
+                }
             }
         }
         .frame(height: 200)
+    }
+}
+
+extension PlaylistList {
+    fileprivate func heading(_ text: String, _ t: Theme) -> some View {
+        Text(text).font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(Color(hex: t.label).opacity(0.5))
+            .padding(.top, 2)
+    }
+}
+
+/// Under the controls: the player's own volume (Spotify and Music), and for
+/// Spotify, copy the song's link, find its artist or album in Spotify, and
+/// play a Spotify link you copied. None of it needs signing in.
+private struct TrackExtras: View {
+    let source: MediaSource
+    let track: MediaTrack
+    let tint: String
+    @Environment(BarStore.self) private var store
+    @State private var copied = false
+    @State private var clipboardLink: String?
+
+    var body: some View {
+        let t = store.theme
+        let isSpotify = source.id == "com.spotify.client"
+        VStack(spacing: 6) {
+            if let volume = source.volume {
+                HStack(spacing: 8) {
+                    Image(systemName: volume == 0 ? "speaker.slash" : "speaker.wave.2")
+                        .font(.system(size: 11)).foregroundStyle(Color(hex: t.icon))
+                        .frame(width: 16)
+                        .help("\(source.name) volume")
+                    BarSlider(value: Double(volume) / 100, tint: tint) { v in
+                        store.request(BarRequest.mediaVolume(Int((v * 100).rounded())))
+                    }
+                    Text("\(volume)").font(.system(size: 10).monospacedDigit())
+                        .foregroundStyle(Color(hex: t.label).opacity(0.6))
+                        .frame(width: 24, alignment: .trailing)
+                }
+            }
+            if isSpotify {
+                HStack(spacing: 4) {
+                    if let web = track.uri.flatMap(SpotifyLink.web) {
+                        ChromeButton(icon: copied ? "checkmark" : "link", help: "Copy song link") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(web, forType: .string)
+                            copied = true
+                            Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+                        }
+                    }
+                    if !track.artist.isEmpty {
+                        ChromeButton(icon: "person", help: "Find \(track.artist) in Spotify") {
+                            open(search: track.artist)
+                        }
+                    }
+                    if !track.album.isEmpty {
+                        ChromeButton(icon: "square.stack", help: "Find the album in Spotify") {
+                            open(search: "\(track.album) \(track.artist)")
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    if let link = clipboardLink {
+                        ChromeButton(icon: "play.square", help: "Play the Spotify link you copied") {
+                            store.request(BarRequest.spotifyPlay(link))
+                            clipboardLink = nil
+                        }
+                    }
+                }
+                .onAppear(perform: readClipboard)
+                .onChange(of: track.key) { readClipboard() }
+            }
+        }
+    }
+
+    private func open(search: String) {
+        let q = search.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: ":"))) ?? search
+        if let url = URL(string: "spotify:search:\(q)") { NSWorkspace.shared.open(url) }
+    }
+
+    /// A Spotify link on the clipboard, other than the song playing now.
+    private func readClipboard() {
+        let uri = NSPasteboard.general.string(forType: .string).flatMap(SpotifyLink.uri)
+        clipboardLink = uri == track.uri ? nil : uri
     }
 }
 

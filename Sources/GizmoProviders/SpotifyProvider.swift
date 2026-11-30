@@ -50,6 +50,7 @@ public actor SpotifyProvider: Provider {
             await loadAccount()
         }
         await publish()
+        Task { await self.resolvePins() }
         watch = Task { [weak self] in
             for await event in await bus.subscribe(prefixes: [Topic.media]) {
                 guard let status = event.payload.decode(NowPlayingStatus.self) else { continue }
@@ -65,8 +66,34 @@ public actor SpotifyProvider: Provider {
 
     public func update(settings: SpotifySettings) async {
         guard settings != self.settings else { return }
+        let pinsChanged = settings.pins != self.settings.pins
         self.settings = settings
         status.configured = settings.isConfigured
+        await publish()
+        if pinsChanged { await resolvePins() }
+    }
+
+    // MARK: Pins
+
+    /// Names and covers for `[spotify] pins` from Spotify's public link
+    /// preview (oEmbed), so they work without signing in.
+    private func resolvePins() async {
+        var out: [PlaylistRef] = []
+        for link in settings.pins {
+            guard let uri = SpotifyLink.uri(link), let web = SpotifyLink.web(uri) else { continue }
+            var name = web
+            var art: URL?
+            var comps = URLComponents(string: "https://open.spotify.com/oembed")
+            comps?.queryItems = [URLQueryItem(name: "url", value: web)]
+            if let url = comps?.url, let (data, _) = try? await URLSession.shared.data(from: url),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                name = json["title"] as? String ?? name
+                art = await Self.cacheImage((json["thumbnail_url"] as? String).flatMap(URL.init(string:)), key: uri)
+            }
+            out.append(PlaylistRef(name: name, uri: uri, artworkPath: art?.path))
+        }
+        guard out != status.pinned else { return }
+        status.pinned = out
         await publish()
     }
 
@@ -257,10 +284,10 @@ public actor SpotifyProvider: Provider {
         status.playlists = playlists
     }
 
-    /// Plays a playlist (or any Spotify URI) in the Spotify app.
-    public func play(_ uri: String) async {
-        guard uri.hasPrefix("spotify:") else { return }
-        let escaped = uri.replacingOccurrences(of: "\"", with: "")
+    /// Plays a playlist, album, track or artist in the Spotify app, from a
+    /// Spotify URI or an open.spotify.com link.
+    public func play(_ link: String) async {
+        guard let escaped = SpotifyLink.uri(link) else { return }
         _ = try? await Command.run("/usr/bin/osascript", ["-e", "tell application \"Spotify\" to play track \"\(escaped)\""])
     }
 
