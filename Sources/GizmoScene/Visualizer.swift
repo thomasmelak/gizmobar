@@ -49,6 +49,8 @@ public final class VisualizerView: MTKView, MTKViewDelegate {
     private var analyzer: CavaAnalyzer
     private let renderer: VisualizerRenderer?
     private var lastTime: CFTimeInterval = 0
+    /// Seconds a ridge takes to cross the field, eased toward the tempo.
+    private var travel: Double = 0.35
     private var occlusionObserver: NSObjectProtocol?
     /// Our own display link, in `.common` mode so frames keep coming while
     /// the mouse is tracking or SwiftUI is busy (MTKView's loop stalls then).
@@ -170,7 +172,11 @@ public final class VisualizerView: MTKView, MTKViewDelegate {
             return
         }
         framesDrawn += 1
-        _ = renderer.draw(analyzer.bars, dt: dt, config: config, pass: pass, drawable: drawable,
+        // Ease toward the song's tempo instead of jumping.
+        let target = VisualizerRenderer.travel(bpm: analyzer.beat.bpm)
+        travel += (target - travel) * min(1, dt * 1.5)
+        _ = renderer.draw(analyzer.bars, dt: dt, travel: travel, pulse: analyzer.beat.pulse,
+                          config: config, pass: pass, drawable: drawable,
                       viewport: SIMD2(Float(drawableSize.width), Float(drawableSize.height)),
                       scale: Float(window?.backingScaleFactor ?? 2))
         if !config.playing, analyzer.isSettled { link?.isPaused = true }
@@ -203,6 +209,8 @@ final class VisualizerRenderer {
         var points: UInt32 = 64
         var head: UInt32 = 0
         var opacity: Float = 1
+        /// 1 on a beat, falling to 0.
+        var pulse: Float = 0
     }
 
     /// Camera and size of the ridge field per placement.
@@ -221,9 +229,15 @@ final class VisualizerRenderer {
 
     static let points = 64
     /// Seconds a ridge takes to travel from the back to the front, whatever
-    /// the frame rate or row count. Short, so what reaches the front is
-    /// close to what you're hearing.
+    /// the frame rate or row count, when there's no tempo to follow. Short,
+    /// so what reaches the front is close to what you're hearing.
     static let travel: Double = 0.35
+
+    /// One beat, kept short enough that the front stays close to the music.
+    static func travel(bpm: Double?) -> Double {
+        guard let bpm, bpm > 0 else { return travel }
+        return min(max(60 / bpm, 0.25), 0.6)
+    }
 
     private let device: MTLDevice
     private let queue: MTLCommandQueue
@@ -253,7 +267,8 @@ final class VisualizerRenderer {
 
     func setColors(_ hex: [String]) { colors = Self.stops(hex) }
 
-    func draw(_ bars: [Float], dt: Double, config: VisualizerConfig, pass: MTLRenderPassDescriptor,
+    func draw(_ bars: [Float], dt: Double, travel: Double, pulse: Float,
+              config: VisualizerConfig, pass: MTLRenderPassDescriptor,
               drawable: MTLDrawable?, viewport: SIMD2<Float>, scale: Float) -> MTLCommandBuffer?
     {
         pass.colorAttachments[0].loadAction = .clear
@@ -265,7 +280,7 @@ final class VisualizerRenderer {
         cmd.addCompletedHandler { _ in sem.signal() }
         if let enc = cmd.makeRenderCommandEncoder(descriptor: pass) {
             switch config.style {
-            case .ridgeline: drawRidges(bars, dt: dt, config: config, enc: enc, viewport: viewport, scale: scale)
+            case .ridgeline: drawRidges(bars, dt: dt, travel: travel, pulse: pulse, config: config, enc: enc, viewport: viewport, scale: scale)
             case .bars: drawBars(bars, config: config, enc: enc, viewport: viewport)
             case .off: break
             }
@@ -278,7 +293,7 @@ final class VisualizerRenderer {
 
     // MARK: Ridgeline
 
-    private func drawRidges(_ bars: [Float], dt: Double, config: VisualizerConfig, enc: MTLRenderCommandEncoder,
+    private func drawRidges(_ bars: [Float], dt: Double, travel: Double, pulse: Float, config: VisualizerConfig, enc: MTLRenderCommandEncoder,
                             viewport: SIMD2<Float>, scale: Float)
     {
         let r = Ridge.for(config.placement)
@@ -295,7 +310,7 @@ final class VisualizerRenderer {
         // the live bars in between.
         rowClock += dt
         let ridge = Self.mirrored(Monstercat.apply(bars), points: p)
-        let interval = Self.travel / Double(rows)
+        let interval = travel / Double(rows)
         // Faster than the frame rate: push several rows per frame, eased from
         // the last ridge to this one so they don't repeat.
         let steps = min(Int(rowClock / interval), rows)
@@ -319,7 +334,7 @@ final class VisualizerRenderer {
         let mvp = Self.fitted(r, aspect: viewport.x / max(viewport.y, 1), margin: SIMD2(4, 4) / viewport * 2)
         var u = Uniforms(mvp: mvp, c0: colors[0], c1: colors[1], c2: colors[2], viewport: viewport,
                          width: r.width, height: r.height, gap: r.gap, lineWidth: r.lineWidth * scale,
-                         rows: UInt32(rows), points: UInt32(p), head: UInt32(head), opacity: config.opacity)
+                         rows: UInt32(rows), points: UInt32(p), head: UInt32(head), opacity: config.opacity, pulse: pulse)
         let stride = MemoryLayout<Uniforms>.stride
         enc.setVertexBytes(&u, length: stride, index: 0)
         enc.setFragmentBytes(&u, length: stride, index: 0)
@@ -485,6 +500,7 @@ final class VisualizerRenderer {
         float width, height, gap, lineWidth;
         uint rows, points, head;
         float opacity;
+        float pulse;
     };
 
     static float3 pal(constant Uniforms& u, float t) {
@@ -525,7 +541,7 @@ final class VisualizerRenderer {
         return o;
     }
     fragment float4 glow_fragment(Glow in [[stage_in]], constant Uniforms& u [[buffer(0)]]) {
-        float a = in.v * in.v * 0.38 * u.opacity;
+        float a = in.v * in.v * 0.38 * (1.0 + u.pulse * 0.8) * u.opacity;
         return float4(in.color * a, a * 0.7);
     }
 
@@ -551,7 +567,7 @@ final class VisualizerRenderer {
         float t = float(row) / float(u.rows);
         float uu = abs(float(p) / float(u.points - 1) * 2.0 - 1.0);
         o.color = pal(u, uu * 0.9 + t * 0.3);
-        o.alpha = pow(1.0 - t, 1.6) * (row == 0 ? 1.0 : 0.75) * u.opacity;
+        o.alpha = min(pow(1.0 - t, 1.6) * (row == 0 ? 1.0 : 0.75) * (1.0 + u.pulse * 0.35), 1.0) * u.opacity;
         o.edge = side * extent;
         return o;
     }

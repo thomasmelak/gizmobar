@@ -179,6 +179,40 @@ struct SceneOptionsTests {
         #expect(cava.isSettled)
     }
 
+    @Test func beatTrackerFindsTheTempo() {
+        for target in [96.0, 128.0, 170.0] {
+            let t = BeatTracker()
+            let dt = 1.0 / 60
+            var time = 0.0
+            var beats = 0
+            for _ in 0..<(60 * 8) {
+                let phase = (time * target / 60).truncatingRemainder(dividingBy: 1)
+                // A kick: loud for the first ~50 ms of each beat.
+                let kick: Float = phase * 60 / target < 0.05 ? 1 : 0.02
+                t.feed(energy: kick, dt: dt)
+                if t.pulse == 1 { beats += 1 }
+                time += dt
+            }
+            let bpm = t.bpm ?? 0
+            #expect(abs(bpm - target) / target < 0.05, "expected \(target), got \(bpm)")
+            #expect(beats > Int(8 * target / 60 * 0.6))
+        }
+    }
+
+    @Test func beatTrackerHasNoTempoInSilence() {
+        let t = BeatTracker()
+        for _ in 0..<(60 * 8) { t.feed(energy: 0, dt: 1.0 / 60) }
+        #expect(t.bpm == nil)
+        #expect(t.pulse == 0)
+    }
+
+    @MainActor @Test func ridgeTravelFollowsTheBeat() {
+        #expect(VisualizerRenderer.travel(bpm: nil) == VisualizerRenderer.travel)
+        #expect(abs(VisualizerRenderer.travel(bpm: 120) - 0.5) < 1e-9)
+        #expect(VisualizerRenderer.travel(bpm: 300) == 0.25)
+        #expect(VisualizerRenderer.travel(bpm: 60) == 0.6)
+    }
+
     @Test func faintAudioDrawsNothing() {
         // An app holding its output open writes near-silence (Zoom between
         // speakers). Auto-sensitivity must not blow it up into bars.
@@ -269,7 +303,7 @@ import Metal
         var cmd: MTLCommandBuffer?
         for _ in 0..<40 {
             #expect(r.beginFrame())
-            cmd = r.draw([Float](repeating: bars, count: 24), dt: 1 / 60.0, config: config, pass: pass,
+            cmd = r.draw([Float](repeating: bars, count: 24), dt: 1 / 60.0, travel: 0.35, pulse: 0, config: config, pass: pass,
                          drawable: nil, viewport: SIMD2(Float(w), Float(h)), scale: 2)
             cmd?.waitUntilCompleted()
         }
