@@ -257,10 +257,10 @@ final class VisualizerRenderer {
             case .bar: Ridge(fov: 26, eye: [0, 1.0, 3.2], target: [0, 0.62, -1.4], rows: 18, gap: 0.22, width: 7.6, height: 1.5, lineWidth: 1, glow: true)
             case .popup: Ridge(fov: 32, eye: [0, 1.45, 3.3], target: [0, 0.25, -2.2], rows: 30, gap: 0.19, width: 6.0, height: 1.25, lineWidth: 1, glow: true)
             case .row: Ridge(fov: 26, eye: [0, 1.0, 3.2], target: [0, 0.62, -1.4], rows: 8, gap: 0.3, width: 7.6, height: 1.5, lineWidth: 0.75, glow: false)
-            // The popup's field and camera, with half again as many rows
-            // packed into the same depth and eight times the points per
-            // ridge (about two per band, mirrored).
-            case .fullscreen: Ridge(fov: 32, eye: [0, 1.45, 3.3], target: [0, 0.25, -2.2], rows: 46, gap: 0.124, width: 6.0, height: 1.25, lineWidth: 1.25, glow: true, points: 512)
+            // The popup's camera over a longer field, with eight times the
+            // points per ridge (about two per band). Drawn as a landscape
+            // (see `landscape`): its width follows the view's shape.
+            case .fullscreen: Ridge(fov: 32, eye: [0, 1.45, 3.3], target: [0, 0.25, -2.2], rows: 64, gap: 0.14, width: 6.0, height: 1.1, lineWidth: 1.25, glow: true, points: 512)
             }
         }
     }
@@ -374,9 +374,14 @@ final class VisualizerRenderer {
         frame += 1
         history.withUnsafeBytes { buf.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
 
-        let mvp = Self.fitted(r, aspect: viewport.x / max(viewport.y, 1), margin: SIMD2(4, 4) / viewport * 2)
+        let aspect = viewport.x / max(viewport.y, 1)
+        // Full screen flies over a landscape that runs past both sides and
+        // down to the bottom edge; elsewhere the whole field fits the view.
+        let (mvp, width) = config.placement == .fullscreen
+            ? Self.landscape(r, aspect: aspect)
+            : (Self.fitted(r, aspect: aspect, margin: SIMD2(4, 4) / viewport * 2), r.width)
         var u = Uniforms(mvp: mvp, c0: colors[0], c1: colors[1], c2: colors[2], viewport: viewport,
-                         width: r.width, height: r.height, gap: r.gap, lineWidth: r.lineWidth * scale * (1 + pulse * 0.6),
+                         width: width, height: r.height, gap: r.gap, lineWidth: r.lineWidth * scale * (1 + pulse * 0.6),
                          rows: UInt32(rows), points: UInt32(p), head: UInt32(head), opacity: config.opacity, pulse: pulse)
         let stride = MemoryLayout<Uniforms>.stride
         enc.setVertexBytes(&u, length: stride, index: 0)
@@ -492,6 +497,29 @@ final class VisualizerRenderer {
         let t = -center * s
         let fit = simd_float4x4(columns: ([s, 0, 0, 0], [0, s, 0, 0], [0, 0, 1, 0], [t.x, t.y, 0, 1]))
         return fit * mvp
+    }
+
+    /// The camera for `r`, scaled so the front ridge's base sits on the
+    /// bottom edge and the highest peak reaches `top` (in NDC), with the
+    /// field made wide enough that even the farthest ridge runs past both
+    /// sides. Returns the matrix and that width.
+    static func landscape(_ r: Ridge, aspect: Float, top: Float = 0.75) -> (simd_float4x4, Float) {
+        let mvp = perspective(fovY: r.fov * .pi / 180, aspect: aspect, near: 0.1, far: 50)
+            * lookAt(eye: r.eye, target: r.target, up: [0, 1, 0])
+        func ndc(_ p: SIMD3<Float>) -> SIMD2<Float> {
+            let q = mvp * SIMD4(p, 1)
+            return SIMD2(q.x, q.y) / q.w
+        }
+        let back = -Float(r.rows - 1) * r.gap
+        let base = ndc([0, 0, 0]).y
+        let peak = max(ndc([0, r.height, 0]).y, ndc([0, r.height, back]).y)
+        let s = (top + 1) / max(peak - base, 1e-4)
+        let ty = -1 - base * s
+        // Half the farthest ridge's width per unit of field width, on screen.
+        let perUnit = ndc([1, 0, back]).x * s
+        let width = max(r.width, 2 / max(perUnit, 1e-4) * 1.04)
+        let fit = simd_float4x4(columns: ([s, 0, 0, 0], [0, s, 0, 0], [0, 0, 1, 0], [0, ty, 0, 1]))
+        return (fit * mvp, width)
     }
 
     static func perspective(fovY: Float, aspect: Float, near: Float, far: Float) -> simd_float4x4 {

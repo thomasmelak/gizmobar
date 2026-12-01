@@ -249,8 +249,7 @@ struct SceneOptionsTests {
     /// Every ridge, at full height, lands inside the view with a margin, so
     /// nothing is cut off at the pill's or popover's edge.
     @Test @MainActor func ridgesStayInsideTheView() {
-        for (placement, aspect) in [(VisualizerPlacement.bar, Float(156) / 22), (.popup, Float(260) / 88), (.popup, Float(260) / 110),
-                                   (.fullscreen, Float(1600) / 260), (.fullscreen, Float(900) / 900)] {
+        for (placement, aspect) in [(VisualizerPlacement.bar, Float(156) / 22), (.popup, Float(260) / 88), (.popup, Float(260) / 110)] {
             let r = VisualizerRenderer.Ridge.for(placement)
             let mvp = VisualizerRenderer.fitted(r, aspect: aspect, margin: [0.04, 0.04])
             for row in [0, r.rows - 1] {
@@ -262,6 +261,20 @@ struct SceneOptionsTests {
                     }
                 }
             }
+        }
+    }
+
+    /// Full screen: the front ridge's base is on the bottom edge, the
+    /// farthest ridge runs past both sides, and peaks stay below the top.
+    @Test @MainActor func fullscreenLandscapeFillsTheView() {
+        let r = VisualizerRenderer.Ridge.for(.fullscreen)
+        for aspect in [Float(3400) / 1264, Float(16) / 10, Float(1)] {
+            let (mvp, width) = VisualizerRenderer.landscape(r, aspect: aspect)
+            func ndc(_ p: SIMD3<Float>) -> SIMD2<Float> { let q = mvp * SIMD4(p, 1); return SIMD2(q.x, q.y) / q.w }
+            let back = -Float(r.rows - 1) * r.gap
+            #expect(abs(ndc([0, 0, 0]).y + 1) < 1e-3, "aspect \(aspect)")
+            #expect(ndc([-width / 2, 0, back]).x <= -1 && ndc([width / 2, 0, back]).x >= 1, "aspect \(aspect)")
+            #expect(ndc([0, r.height, 0]).y <= 0.76 && ndc([0, r.height, back]).y <= 0.76, "aspect \(aspect)")
         }
     }
 
