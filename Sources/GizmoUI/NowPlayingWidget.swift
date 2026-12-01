@@ -326,6 +326,8 @@ private struct MediaPane: View {
         // Both columns take the taller one's height; the visualizer fills
         // what the right one has left.
         .fixedSize(horizontal: false, vertical: true)
+        .animation(.easeInOut(duration: 0.3), value: showLyrics)
+        .animation(.easeInOut(duration: 0.3), value: tab)
     }
 }
 
@@ -1289,7 +1291,12 @@ struct NowPlayingStage: View {
         .clipped()
         .font(.custom(t.font, size: t.fontSize))
         .foregroundStyle(Color(hex: t.label))
+        // Layout changes (layout switch, lyrics, queue) ease between states.
+        // The toggles live in other views, and @AppStorage updates arrive
+        // outside their animation, so animate on the values here.
         .animation(.easeInOut(duration: 0.35), value: layoutRaw)
+        .animation(.easeInOut(duration: 0.35), value: showLyrics)
+        .animation(.easeInOut(duration: 0.35), value: showQueue)
     }
 
     private var title: String {
@@ -1422,6 +1429,7 @@ struct NowPlayingStage: View {
             VStack(alignment: .leading, spacing: pad * 0.5) {
                 if showLyrics {
                     lyrics(source, track, tint, fontSize: lyricSize, height: nil, centered: false)
+                        .transition(.opacity)
                     AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], placement: placement, cornerRadius: 14)
                         .frame(height: area.height * 0.22)
                 } else {
@@ -1454,6 +1462,7 @@ struct NowPlayingStage: View {
                 if showLyrics {
                     lyrics(source, track, tint, fontSize: lyricSize, height: lyricSize * 5.2, centered: true)
                         .frame(width: column)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
                 Scrubber(source: source, tint: tint).frame(width: min(column, 420))
                 Controls(source: source, tint: tint).frame(width: min(column, 420))
