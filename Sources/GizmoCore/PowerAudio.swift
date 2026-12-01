@@ -29,6 +29,12 @@ public struct BatteryStatus: Sendable, Equatable, Codable {
     /// pmset disablesleep: stays awake with the lid closed.
     public var noSleep: Bool?
 
+    /// Power going into the battery, W; 0 unless it's charging.
+    public var chargingWatts: Double { charging && rateMilliwatts > 0 ? Double(rateMilliwatts) / 1000 : 0 }
+
+    /// 0...1, with the decimal when known.
+    public var fraction: Double { (precisePercent ?? Double(percent)) / 100 }
+
     /// "73.4%" when the decimal is known, else "73%".
     public var percentLabel: String {
         precisePercent.map { String(format: "%.1f%%", $0) } ?? "\(percent)%"

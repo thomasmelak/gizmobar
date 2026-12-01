@@ -14,9 +14,15 @@ struct BatteryWidget: View {
             let t = store.theme
             Pill(focused: showing, hovered: hovering) {
                 HStack(spacing: 6) {
-                    Image(systemName: b.symbol)
-                        .font(.system(size: 15, weight: .light))
-                        .foregroundStyle(Color(hex: toneColor(b.tone, t)))
+                    if b.external {
+                        // On the charger: the liquid tank fills with the charge.
+                        ChargeTank(level: b.fraction, watts: b.chargingWatts, compact: true)
+                            .frame(width: 30, height: 16)
+                    } else {
+                        Image(systemName: b.symbol)
+                            .font(.system(size: 15, weight: .light))
+                            .foregroundStyle(Color(hex: toneColor(b.tone, t)))
+                    }
                     Text(b.percentLabel)
                         .font(.custom(t.font, size: t.fontSize).monospacedDigit())
                         .foregroundStyle(Color(hex: t.label))
@@ -53,6 +59,24 @@ struct BatteryPopover: View {
                         Image(systemName: "leaf").font(.system(size: 12, weight: .light))
                         BarSwitch(isOn: b.lowPower) { store.request(BarRequest.toggleLowPower) }
                     }
+                }
+                if b.external {
+                    ChargeTank(level: b.fraction, watts: b.chargingWatts)
+                        .frame(height: 130)
+                        .overlay(alignment: .bottomLeading) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(b.percentLabel).font(.custom(t.font, size: t.fontSize + 6).weight(.semibold).monospacedDigit())
+                                if b.chargingWatts > 0 {
+                                    Text(String(format: "%.0f W", b.chargingWatts))
+                                        .font(.custom(t.font, size: t.fontSize).monospacedDigit())
+                                        .foregroundStyle(ChargeTank.color(ChargeTank.rgb(b.chargingWatts)))
+                                }
+                            }
+                            .foregroundStyle(Color(hex: t.label))
+                            .padding(.leading, 4)
+                        }
+                        .animation(.easeInOut(duration: 0.8), value: b.fraction)
+                    PopupDivider()
                 }
                 PopupRow(icon: b.symbol, text: "State     \(b.stateLabel)", iconColor: toneColor(b.tone, t), action: settings)
                 PopupDivider()
