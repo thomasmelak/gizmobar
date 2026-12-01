@@ -17,7 +17,7 @@ struct BatteryWidget: View {
                     if b.external {
                         // On the charger: the liquid tank fills with the charge.
                         ChargeTank(level: b.fraction, watts: b.chargingWatts, compact: true)
-                            .frame(width: 40, height: 22)
+                            .frame(width: 62, height: 28)
                     } else {
                         Image(systemName: b.symbol)
                             .font(.system(size: 15, weight: .light))
