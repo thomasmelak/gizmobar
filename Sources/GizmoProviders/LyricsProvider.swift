@@ -12,6 +12,9 @@ public actor LyricsProvider: Provider {
     private var cache: [String: Lyrics?] = [:]
     private var current: String?
     private var watch: Task<Void, Never>?
+    /// Live transcription of the episode playing, when its show publishes
+    /// no transcript.
+    private var live: LiveTranscriber?
 
     public init(settings: LyricsSettings) {
         self.settings = settings
@@ -22,26 +25,35 @@ public actor LyricsProvider: Provider {
         watch = Task { [weak self] in
             for await event in await bus.subscribe(prefixes: [Topic.media]) {
                 guard let status = event.payload.decode(NowPlayingStatus.self) else { continue }
-                await self?.mediaChanged(status.current?.track)
+                await self?.mediaChanged(status.current)
             }
         }
     }
 
-    public func stop() async { watch?.cancel() }
+    public func stop() async {
+        watch?.cancel()
+        stopLive()
+    }
 
     public func update(settings: LyricsSettings) async {
         self.settings = settings
-        if !settings.enabled { await publish(nil) }
+        if !settings.enabled {
+            stopLive()
+            await publish(nil)
+        }
     }
 
-    private func mediaChanged(_ track: MediaTrack?) async {
+    private func mediaChanged(_ source: MediaSource?) async {
         guard settings.enabled else { return }
-        guard let track else {
+        guard let source, let track = source.track else {
+            stopLive()
             if current != nil { current = nil; await publish(nil) }
             return
         }
+        live?.update(track, playing: source.isPlaying)
         guard track.key != current else { return }
         current = track.key
+        stopLive()
         await publish(nil)
         let lyrics: Lyrics?
         if let cached = cache[track.key] {
@@ -52,7 +64,33 @@ public actor LyricsProvider: Provider {
             cache[track.key] = lyrics
         }
         guard current == track.key else { return }
-        await publish(lyrics)
+        if lyrics == nil, PodcastTranscripts.isEpisode(track) {
+            startLive(source, track)
+        } else {
+            await publish(lyrics)
+        }
+    }
+
+    // MARK: Live transcription
+
+    private func startLive(_ source: MediaSource, _ track: MediaTrack) {
+        let key = track.key
+        let t = LiveTranscriber(source: source.id) { [weak self] lines in
+            Task { await self?.liveLines(lines, key: key) }
+        }
+        t.update(track, playing: source.isPlaying)
+        t.start()
+        live = t
+    }
+
+    private func liveLines(_ lines: [LyricLine], key: String) async {
+        guard current == key, live != nil else { return }
+        await publish(Lyrics(key: key, lines: lines))
+    }
+
+    private func stopLive() {
+        live?.stop()
+        live = nil
     }
 
     private func publish(_ lyrics: Lyrics?) async {

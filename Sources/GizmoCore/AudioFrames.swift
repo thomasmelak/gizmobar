@@ -74,6 +74,26 @@ public final class AudioFrameHub: @unchecked Sendable {
     private let lock = NSLock()
     private var rings: [String: Ring] = [:]
 
+    /// Gets every mono chunk written for one source, on the writer's
+    /// thread (live transcription). Keep it quick.
+    public typealias Listener = @Sendable (_ samples: UnsafeBufferPointer<Float>, _ sampleRate: Double) -> Void
+    private var listeners: [UUID: (source: String, fn: Listener)] = [:]
+
+    @discardableResult
+    public func listen(source: String, _ fn: @escaping Listener) -> UUID {
+        let id = UUID()
+        lock.lock()
+        listeners[id] = (source, fn)
+        lock.unlock()
+        return id
+    }
+
+    public func stopListening(_ id: UUID) {
+        lock.lock()
+        listeners[id] = nil
+        lock.unlock()
+    }
+
     public init() {}
 
     /// Appends mono float PCM for `source` (both channels get the same).
@@ -114,7 +134,11 @@ public final class AudioFrameHub: @unchecked Sendable {
         let rms = (sum / Float(samples.count)).squareRoot()
 
         lock.lock()
-        defer { lock.unlock() }
+        let heard = listeners.values.filter { $0.source == source }.map(\.fn)
+        defer {
+            lock.unlock()
+            for fn in heard { fn(samples, sampleRate) }
+        }
         let ring: Ring
         if let r = rings[source] { ring = r } else {
             ring = Ring(id: source, sampleRate: sampleRate, now: now)
