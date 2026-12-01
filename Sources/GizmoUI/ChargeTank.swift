@@ -2,9 +2,9 @@ import SwiftUI
 import GizmoCore
 
 /// A battery lying on its side, drawn in perspective, filling with liquid
-/// to the charge level. The charging power sets the liquid's colour (blue
-/// trickle, green, amber, pink from 90 W) and how fast its surface waves and
-/// the inflow streaks from the plug end move.
+/// to the charge level. The charge sets the liquid's colour (red when low,
+/// through amber and yellow, to green when full); the charging power sets
+/// how fast its surface waves and the inflow streaks move.
 struct ChargeTank: View {
     /// 0...1.
     let level: Double
@@ -27,15 +27,17 @@ struct ChargeTank: View {
 
     // MARK: Colour and speed
 
+    /// Charge (0...1) to colour.
     static let stops: [(Double, SIMD3<Double>)] = [
-        (0, [79, 163, 255]), (15, [79, 163, 255]), (30, [61, 220, 151]),
-        (60, [255, 176, 32]), (110, [255, 61, 129]), (1000, [255, 61, 129]),
+        (0, [255, 59, 48]), (0.15, [255, 59, 48]), (0.35, [255, 149, 0]),
+        (0.6, [255, 214, 10]), (0.85, [52, 199, 89]), (1, [52, 199, 89]),
     ]
 
-    static func rgb(_ w: Double) -> SIMD3<Double> {
-        for i in 1..<stops.count where w <= stops[i].0 {
+    static func rgb(level: Double) -> SIMD3<Double> {
+        let l = min(max(level, 0), 1)
+        for i in 1..<stops.count where l <= stops[i].0 {
             let (a, ca) = stops[i - 1], (b, cb) = stops[i]
-            let f = (w - a) / max(b - a, 1)
+            let f = (l - a) / max(b - a, 0.0001)
             return ca + (cb - ca) * f
         }
         return stops[stops.count - 1].1
@@ -56,7 +58,7 @@ struct ChargeTank: View {
     // MARK: Drawing
 
     private func draw(_ g: GraphicsContext, _ size: CGSize, t: Double) {
-        let c = Self.rgb(watts)
+        let c = Self.rgb(level: level)
         let w = size.width, h = size.height
         // Front face F, pushed back by `d` (up and to the right) for depth.
         let dx = compact ? max(2.5, h * 0.14) : min(w, h) * 0.13

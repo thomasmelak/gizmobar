@@ -31,7 +31,7 @@ struct BatteryWidget: View {
                                 .foregroundStyle(Color(hex: t.label))
                             Text(b.chargingWatts > 0 ? String(format: "%.0f W", b.chargingWatts) : (b.full ? "Charged" : "On power"))
                                 .font(.custom(t.font, size: t.fontSize - 2).monospacedDigit())
-                                .foregroundStyle(ChargeTank.color(ChargeTank.rgb(b.chargingWatts)))
+                                .foregroundStyle(ChargeTank.color(ChargeTank.rgb(level: b.fraction)))
                         }
                         .frame(minWidth: 46, alignment: .leading)
                     } else {
@@ -82,7 +82,7 @@ struct BatteryPopover: View {
                                 if b.chargingWatts > 0 {
                                     Text(String(format: "%.0f W", b.chargingWatts))
                                         .font(.custom(t.font, size: t.fontSize).monospacedDigit())
-                                        .foregroundStyle(ChargeTank.color(ChargeTank.rgb(b.chargingWatts)))
+                                        .foregroundStyle(ChargeTank.color(ChargeTank.rgb(level: b.fraction)))
                                 }
                             }
                             .foregroundStyle(Color(hex: t.label))
