@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""Writes models/battery.glb: the battery widget's 3D model, for the toon
-look (flat colour, outlined edges, a see-through body).
+"""Writes models/battery.glb: the battery widget's 3D model, an AA cell
+lying on its side, for the toon look (flat colour, outlined edges, a
+see-through body).
 
 Parts (node names the app drives):
-  body      the box's inner walls (only the far walls draw)
-  edges     the box's 12 edges as thin lines
-  cap       terminal on the right end
-  liquid    the charge: its mesh starts at the inner left wall, so the app
+  body      the tube's inner walls (only the far walls draw)
+  rim       the tube's outline: a slightly bigger tube whose far walls show
+            only around the edge
+  rings     lines around the tube at both ends
+  cap       the raised plus terminal on the right end
+  liquid    the charge: its mesh starts at the inner left end, so the app
             sets its x scale to the charge (0...1) and tints it
-  top       a lighter strip on the liquid's top (child of liquid)
-  front     the liquid's wavy front; the app moves it to the level
+  front     the liquid's wavy front while charging; the app moves it to
+            the level and shows it only while charging
+  flat      the liquid's flat end at rest (on battery), likewise
+  wave      the front's wavy face, shaded darker (child of front)
   dash0-7   streaks that travel along the tank while charging
 Clips: "idle" (still) first, then "charging" (streaks travel, the front
 sways; 2 s loop).
@@ -17,9 +22,77 @@ sways; 2 s loop).
 import json, math, struct, sys
 from pathlib import Path
 
-W, H, D = 2.0, 0.86, 0.86        # outer box
+L, R = 2.0, 0.42                  # outer tube
 T = 0.03                          # wall
-IW, IH, ID = W - 2 * T, H - 2 * T, D - 2 * T
+IW, IR = L - 2 * T, R - T         # inside length and radius
+
+def orient(pos, nor, idx):
+    """Flips triangles whose winding disagrees with their normals."""
+    out = []
+    for t in range(0, len(idx), 3):
+        a, b, c = idx[t:t + 3]
+        pa, pb, pc = pos[a], pos[b], pos[c]
+        e1 = [pb[k] - pa[k] for k in range(3)]; e2 = [pc[k] - pa[k] for k in range(3)]
+        cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]
+        n = [nor[a][k] + nor[b][k] + nor[c][k] for k in range(3)]
+        if sum(cr[k] * n[k] for k in range(3)) < 0: b, c = c, b
+        out += [a, b, c]
+    return pos, nor, out
+
+def tube_x(r, length, seg=48):
+    """A tube's side only, no ends, normals outward."""
+    pos, nor, idx = [], [], []
+    for j in range(seg + 1):
+        a = 2 * math.pi * j / seg
+        for x in (-length / 2, length / 2):
+            pos.append([x, r * math.cos(a), r * math.sin(a)]); nor.append([0, math.cos(a), math.sin(a)])
+    for j in range(seg):
+        a = 2 * j
+        idx += [a, a + 2, a + 1, a + 1, a + 2, a + 3]
+    return orient(pos, nor, idx)
+
+def ring_x(r, width, seg=48):
+    """An open band around x, seen from both sides (a line around the tube)."""
+    pos, nor, idx = [], [], []
+    for side in (1, -1):
+        b = len(pos)
+        for j in range(seg + 1):
+            a = 2 * math.pi * j / seg
+            for x in (-width / 2, width / 2):
+                pos.append([x, r * math.cos(a), r * math.sin(a)]); nor.append([0, side * math.cos(a), side * math.sin(a)])
+        for j in range(seg):
+            a = b + 2 * j
+            idx += [a, a + 2, a + 1, a + 1, a + 2, a + 3]
+    return orient(pos, nor, idx)
+
+def wave_y(y, amp):
+    return amp * (math.sin(y * 9.0 + 1.0) * 0.7 + math.sin(y * 16.0 + 0.4) * 0.3)
+
+def round_front(back, amp, r, rings=8, seg=40, face_only=False):
+    """The liquid's end in a tube: a disc slab from x = back to a wavy face."""
+    pos, nor, idx = [], [], []
+    def grid(rows, cols, at, normal):
+        b = len(pos)
+        for i in range(rows + 1):
+            for j in range(cols + 1):
+                q = at(i, j); pos.append(q); nor.append(normal(q, i, j))
+        for i in range(rows):
+            for j in range(cols):
+                a = b + i * (cols + 1) + j
+                idx.extend([a, a + cols + 1, a + cols + 2, a, a + cols + 2, a + 1])
+    ang = lambda j: 2 * math.pi * j / seg
+    def face(i, j):
+        rr = r * i / rings; y, z = rr * math.cos(ang(j)), rr * math.sin(ang(j))
+        return [wave_y(y, amp), y, z]
+    def face_n(q, i, j):
+        d = (wave_y(q[1] + 1e-3, amp) - wave_y(q[1] - 1e-3, amp)) / 2e-3
+        l = math.hypot(1, d); return [1 / l, -d / l, 0]
+    grid(rings, seg, face, face_n)
+    if not face_only:
+        grid(1, seg, lambda i, j: [back if i == 0 else wave_y(r * math.cos(ang(j)), amp), r * math.cos(ang(j)), r * math.sin(ang(j))],
+             lambda q, i, j: [0, math.cos(ang(j)), math.sin(ang(j))])
+        grid(1, seg, lambda i, j: [back, r * i * math.cos(ang(j)), r * i * math.sin(ang(j))], lambda q, i, j: [-1, 0, 0])
+    return orient(pos, nor, idx)
 
 def rounded_box(w, h, d, r, n=6):
     """A subdivided cube pushed out to a box with rounded edges."""
@@ -130,7 +203,12 @@ def merge(*meshes):
         b = len(pos); pos += p; nor += n; idx += [x + b for x in i]
     return pos, nor, idx
 
-def wavy_front(back, amp, depth, height, steps=24):
+def wave_face(amp, depth, height, steps=24):
+    """Only the wavy face of the front, a hair proud of it, for its own shade."""
+    p, n, i = wavy_front(-0.14, amp, depth, height, steps, only_face=True)
+    return [[x + 0.002, y, z] for x, y, z in p], n, i
+
+def wavy_front(back, amp, depth, height, steps=24, only_face=False):
     """A slab from x = back to a wavy face x = wave(y), as deep as the tank."""
     def wave(y):
         return amp * (math.sin(y * 7.5 + 1.0) * 0.7 + math.sin(y * 13.0 + 0.4) * 0.3)
@@ -146,6 +224,8 @@ def wavy_front(back, amp, depth, height, steps=24):
             a = b + 2 * k
             idx += [a, a + 1, a + 3, a, a + 3, a + 2] if nz > 0 else [a, a + 3, a + 1, a, a + 2, a + 3]
     # wavy face
+    if only_face:
+        pos, nor, idx = [], [], []
     b = len(pos)
     for k, y in enumerate(ys):
         dy = ys[1] - ys[0]
@@ -155,6 +235,8 @@ def wavy_front(back, amp, depth, height, steps=24):
     for k in range(steps):
         a = b + 2 * k
         idx += [a, a + 2, a + 3, a, a + 3, a + 1]
+    if only_face:
+        return pos, nor, idx
     # top, bottom, back
     for y, ny in ((ys[-1], 1), (ys[0], -1)):
         b = len(pos); x1 = wave(y)
@@ -187,26 +269,44 @@ def add_accessor(values, kind, comp=5126):
         acc["min"] = [min(values)]; acc["max"] = [max(values)]
     accessors.append(acc); return len(accessors) - 1
 
-def add_mesh(mesh, material):
+def add_mesh(mesh, material, uv=None):
+    """`uv`: a function of a position giving its texture coordinate."""
     p, n, i = mesh
-    meshes.append({"primitives": [{"attributes": {"POSITION": add_accessor(p, "VEC3"), "NORMAL": add_accessor(n, "VEC3")},
-                                   "indices": add_accessor(i, "SCALAR", 5125), "material": material}]})
+    attrs = {"POSITION": add_accessor(p, "VEC3"), "NORMAL": add_accessor(n, "VEC3")}
+    if uv: attrs["TEXCOORD_0"] = add_accessor([uv(q) for q in p], "VEC2")
+    meshes.append({"primitives": [{"attributes": attrs, "indices": add_accessor(i, "SCALAR", 5125), "material": material}]})
     return len(meshes) - 1
 
-def unlit(name, rgba, **gizmo):
+def png_gradient(top, bottom, h=64, w=4):
+    """A vertical grey gradient as a PNG (top row first)."""
+    import zlib
+    rows = b""
+    for y in range(h):
+        v = round(255 * (top + (bottom - top) * y / (h - 1)))
+        rows += b"\0" + bytes([v, v, v, 255]) * w
+    def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+def unlit(name, rgba, texture=None, **gizmo):
     m = {"name": name, "pbrMetallicRoughness": {"baseColorFactor": rgba, "metallicFactor": 0.0, "roughnessFactor": 1.0},
          "extensions": {"KHR_materials_unlit": {}}}
+    if texture is not None: m["pbrMetallicRoughness"]["baseColorTexture"] = {"index": texture}
     if rgba[3] < 1: m["alphaMode"] = "BLEND"
     if gizmo: m["extras"] = {"gizmo": gizmo}
     return m
 
 materials = [
     unlit("walls", [0.075, 0.078, 0.085, 1], faces="inside"),
-    unlit("edges", [0.70, 0.71, 0.74, 1], outline=False),
+    unlit("rings", [0.70, 0.71, 0.74, 1], outline=False),
     unlit("cap", [0.62, 0.63, 0.66, 1]),
-    unlit("liquid", [1, 1, 1, 1], outline=False),
+    # The liquid shades from light at its surface to deep at the bottom:
+    # a grey gradient the app's level colour tints.
+    unlit("liquid", [1, 1, 1, 1], texture=0, outline=False),
     unlit("top", [1, 1, 1, 1], outline=False),
     unlit("dash", [1, 1, 1, 1], outline=False),
+    unlit("wave", [1, 1, 1, 1], texture=0, outline=False),
+    unlit("rim", [0.70, 0.71, 0.74, 1], faces="inside"),
 ]
 
 nodes = []
@@ -216,34 +316,34 @@ def node(name, mesh=None, t=(0, 0, 0), children=()):
     if children: n["children"] = list(children)
     nodes.append(n); return len(nodes) - 1
 
-hw, hh, hd = W / 2, H / 2, D / 2
-body = node("body", add_mesh(box(-hw, hw, -hh, hh, -hd, hd), 0))
-e = 0.011  # half the line width
-lines = []
-for y in (-hh, hh):
-    for z in (-hd, hd):
-        lines.append(box(-hw - e, hw + e, y - e, y + e, z - e, z + e))
-for x in (-hw, hw):
-    for z in (-hd, hd):
-        lines.append(box(x - e, x + e, -hh - e, hh + e, z - e, z + e))
-    for y in (-hh, hh):
-        lines.append(box(x - e, x + e, y - e, y + e, -hd - e, hd + e))
-edges = node("edges", add_mesh(merge(*lines), 1))
-cap = node("cap", add_mesh(box(0, 0.07, -0.17, 0.17, -0.11, 0.11), 2), (hw + 0.012, 0, 0))
+# v runs down the image: the liquid's top (y = IR) is the image's top.
+depth_uv = lambda q: [0.5, min(max(0.5 - q[1] / (2 * IR), 0), 1)]
+images = [{"bufferView": add_view(png_gradient(1.0, 0.5)), "mimeType": "image/png"}]
 
-# Liquid spans x 0...IW from the inner left wall; the front covers its end.
-top = node("top", add_mesh(box(0, IW, IH / 2 - 0.004, IH / 2 + 0.006, -ID / 2, ID / 2), 4))
-liquid = node("liquid", add_mesh(box(0, IW, -IH / 2, IH / 2 - 0.004, -ID / 2, ID / 2), 3), (-IW / 2, 0, 0), [top])
-front = node("front", add_mesh(wavy_front(-0.14, 0.045, ID, IH), 3), (-IW / 2 + IW * 0.6, 0, 0))
+body = node("body", add_mesh(cylinder_x(R, L, 48), 0))
+# Side only: end walls would show as grey slabs when the cell is turned.
+rim = node("rim", add_mesh(tube_x(R + 0.016, L, 64), 7))
+rings = merge(*[shift(ring_x(R + 0.004, 0.016), dx=x) for x in (-L / 2 + 0.008, L / 2 - 0.008)])
+ring_node = node("rings", add_mesh(rings, 1))
+# Shoulder and nub overlap, so no two faces share a plane (no flicker).
+cap = node("cap", add_mesh(merge(shift(cylinder_x(0.24, 0.03, 48), dx=0.015), shift(cylinder_x(0.12, 0.11, 48), dx=0.065)), 2), (L / 2 + 0.001, 0, 0))
+
+# Liquid spans x 0...IW from the inner left end; the front covers its end.
+liquid = node("liquid", add_mesh(shift(cylinder_x(IR, IW, 48), dx=IW / 2), 3, depth_uv), (-IW / 2, 0, 0))
+wave = node("wave", add_mesh(shift(round_front(-0.14, 0.04, IR - 0.002, face_only=True), dx=0.002), 6, depth_uv))
+front = node("front", add_mesh(round_front(-0.14, 0.04, IR - 0.002), 3, depth_uv), (-IW / 2 + IW * 0.6, 0, 0), [wave])
+# On battery the liquid rests: a flat end instead of the wave.
+flatface = node("flatface", add_mesh(shift(round_front(-0.14, 0.0, IR - 0.002, face_only=True), dx=0.002), 6, depth_uv))
+flat = node("flat", add_mesh(round_front(-0.14, 0.0, IR - 0.002), 3, depth_uv), (-IW / 2 + IW * 0.6, 0, 0), [flatface])
 
 dash_mesh = add_mesh(box(-0.05, 0.05, -0.007, 0.007, -0.007, 0.007), 5)
 dashes = []
 for k in range(8):
-    y = -IH / 2 + 0.1 + (IH - 0.2) * k / 7
-    z = ID / 2 - 0.06 - (k % 3) * 0.12
+    y = -IR * 0.6 + IR * 1.2 * k / 7
+    z = math.sqrt(IR * IR - y * y) * (0.75 - (k % 3) * 0.3)
     dashes.append((node("dash%d" % k, dash_mesh, (IW / 2 - 0.08, y, z)), y, z, (k * 0.37) % 1))
 
-roots = [body, edges, cap, liquid, front] + [d[0] for d in dashes]
+roots = [body, rim, ring_node, cap, liquid, front, flat] + [d[0] for d in dashes]
 
 anims = []
 X0, X1 = IW / 2 - 0.08, -IW / 2 + 0.08     # streaks run right to left
@@ -252,6 +352,9 @@ ch, sm = [], []
 for (n, y, z, _) in dashes:
     sm.append({"input": idle_t, "output": add_accessor([[X0, y, z], [X0, y, z]], "VEC3"), "interpolation": "LINEAR"})
     ch.append({"sampler": len(sm) - 1, "target": {"node": n, "path": "translation"}})
+# Idle also puts the front back level, so on battery nothing is mid-sway.
+sm.append({"input": idle_t, "output": add_accessor([[0, 0, 0, 1], [0, 0, 0, 1]], "VEC4"), "interpolation": "LINEAR"})
+ch.append({"sampler": len(sm) - 1, "target": {"node": front, "path": "rotation"}})
 anims.append({"name": "idle", "samplers": sm, "channels": ch})
 
 DUR = 2.0
@@ -261,7 +364,9 @@ for (n, y, z, phase) in dashes:
     times = sorted(set([0.0, DUR] + ([wrap - 0.001, wrap] if 0.001 < wrap < DUR else [])))
     def x_at(t):
         f = phase + t / DUR
-        f = f if t < wrap else f - 1
+        # A streak that starts at the right end (phase 0) wraps at the
+        # loop's end, so its last key is the left end, not the start.
+        f = f if (t < wrap or wrap >= DUR) else f - 1
         return X0 + (X1 - X0) * f
     sm.append({"input": add_accessor(times, "SCALAR"), "output": add_accessor([[x_at(t), y, z] for t in times], "VEC3"), "interpolation": "LINEAR"})
     ch.append({"sampler": len(sm) - 1, "target": {"node": n, "path": "translation"}})
@@ -278,7 +383,9 @@ while len(blob) % 4: blob.append(0)
 gltf = {"asset": {"version": "2.0", "generator": "scripts/make-battery-model.py"}, "scene": 0,
         "extensionsUsed": ["KHR_materials_unlit"],
         "scenes": [{"nodes": roots}], "nodes": nodes, "meshes": meshes, "materials": materials,
-        "accessors": accessors, "bufferViews": views, "buffers": [{"byteLength": len(blob)}], "animations": anims}
+        "accessors": accessors, "bufferViews": views,
+        "images": images, "textures": [{"source": 0, "sampler": 0}],
+        "samplers": [{"magFilter": 9729, "minFilter": 9729, "wrapS": 33071, "wrapT": 33071}], "buffers": [{"byteLength": len(blob)}], "animations": anims}
 js = json.dumps(gltf, separators=(",", ":")).encode()
 while len(js) % 4: js += b" "
 glb = struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(blob))

@@ -25,6 +25,9 @@ public struct SceneOptions: Sendable, Equatable {
     /// Camera closer (> 1) or further (< 1) than the fit to the model's
     /// bounding sphere, for models much wider than tall.
     public var zoom: Double = 1
+    /// Camera height as an angle above the model's centre, degrees; nil
+    /// keeps the default slight look down.
+    public var pitch: Double?
 
     public static func parse(_ v: JSONValue) -> SceneOptions {
         func num(_ v: JSONValue?) -> Double? { if case .number(let n)? = v { return n }; return nil }
@@ -35,6 +38,7 @@ public struct SceneOptions: Sendable, Equatable {
                              parts: [:], markers: [], caption: v["caption"]?.string)
         o.speed = min(max(num(v["speed"]) ?? 1, 0), 10)
         o.zoom = min(max(num(v["zoom"]) ?? 1, 0.2), 5)
+        o.pitch = (num(v["camera"]?["pitch"]) ?? num(v["pitch"])).map { min(max($0, -80), 80) }
         if let s = v["animation"]?.string { o.clip = s }
         else if let a = v["animation"], case .object = a {
             o.clip = a["clip"]?.string

@@ -137,7 +137,8 @@ ui.scene({
   the model's own materials and lighting, `unlit` is flat color only.
 - **Speed and framing**: `speed` sets the clip rate (1 = as authored), so
   it can follow a value; `zoom` above 1 brings the camera closer for models
-  much wider than tall.
+  much wider than tall; `camera: { yaw, pitch }` turns the view around and
+  above the model, in degrees.
 - **Cost**: a scene only renders while it animates or you drag it. When it
   is still, it is swapped for a snapshot, so a resting model costs nothing.
 - `popover` can also be a function that returns your own widget tree,
@@ -154,10 +155,15 @@ same engine as plugin models.
   either: no SceneKit, Metal or RealityKit views made by hand inside a
   pill. A live 3D view left in the bar's panel can stop every item on the
   bar from taking clicks, so one item breaks them all.
-- **Still when nothing moves.** The engine draws a snapshot whenever the
-  model rests, and goes live only while a clip plays or you drag it. Loop
-  a clip only while something is actually happening (charging, playing);
-  otherwise use a short still clip that plays once.
+- **No animation loops on the bar.** On the bar a model is a still image:
+  the engine redraws it only when something changes (a part, a clip
+  switch, a drag in the popover) and freezes it right after. Never loop a
+  clip there, not even while something is happening (charging, playing):
+  a looping clip redraws the bar all the time and can starve every item's
+  clicks. Show the state in the still (a part's color, scale, position or
+  visibility) and keep live, looping clips for the popover and full
+  screen. One item must never be able to make the rest of the bar slow
+  or unresponsive.
 - **Clicks stay with the bar.** A model inside a pill without its own
   `onClick` passes clicks to the pill. Dragging to turn a model is for the
   popover and full screen, never the bar.

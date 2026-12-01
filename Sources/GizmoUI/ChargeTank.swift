@@ -4,11 +4,13 @@ import GizmoCore
 import GizmoScene
 
 /// The battery as a 3D model (models/battery.glb, made by
-/// scripts/make-battery-model.py) in the toon look: a dark see-through box
-/// with outlined edges and a cap, holding flat-coloured liquid with a wavy
-/// front. The charge sets how far the liquid reaches and its colour (red
-/// when low to green when full); while charging, streaks travel along the
-/// tank and the front sways, faster with more power.
+/// scripts/make-battery-model.py) in the toon look: an AA cell lying on its
+/// side, a see-through tube with outlined edges and a plus terminal, holding
+/// liquid shaded light at the surface to deep at the bottom, with a soft
+/// glow around it. The charge sets how far the liquid reaches and its
+/// colour (red when low to green when full). On battery the liquid is flat
+/// and still; while charging its front waves and sways and streaks travel
+/// along the tube, faster with more power, and the glow brightens.
 ///
 /// It's drawn by the same model engine as plugin models (the status pet),
 /// never by a live 3D view of its own: that engine shows a still image
@@ -26,9 +28,31 @@ struct ChargeTank: View {
         if let url = Self.modelURL {
             ModelSceneView(url: url, options: Self.options(level: level, watts: watts, compact: compact), orbit: !compact)
                 .allowsHitTesting(!compact)
+                .background { glow }
         } else {
             Image(systemName: "battery.75percent").font(.system(size: 15, weight: .light))
         }
+    }
+
+    /// A soft light in the liquid's colour around the liquid, brighter while
+    /// charging. Plain SwiftUI behind the model, so it costs nothing to draw.
+    private var glow: some View {
+        let l = min(max(level, 0.02), 1)
+        let c = Self.rgb(level: l)
+        let strength = watts > 0 && l < 0.995 ? 0.5 + min(watts, 96) / 96 * 0.3 : 0.3
+        return GeometryReader { geo in
+            let w = geo.size.width, h = geo.size.height
+            // The tube spans roughly the middle 80% of the frame; the glow
+            // sits on the liquid's middle.
+            let x = w * (0.1 + 0.8 * l / 2)
+            Ellipse()
+                .fill(RadialGradient(colors: [Self.color(c, 1, strength), Self.color(c, 1, strength * 0.35), Self.color(c, 1, 0)],
+                                     center: .center, startRadius: 0, endRadius: max(w * (0.15 + 0.3 * l), h * 0.5)))
+                .frame(width: w * (0.3 + 0.6 * l) + h, height: h * (compact ? 1.3 : 1.1))
+                .position(x: x, y: h / 2)
+                .blur(radius: compact ? 2 : 8)
+        }
+        .allowsHitTesting(false)
     }
 
     /// In the app bundle; a source checkout's models/ for `swift run`.
@@ -46,23 +70,36 @@ struct ChargeTank: View {
     static func options(level: Double, watts: Double, compact: Bool) -> SceneOptions {
         var o = SceneOptions.parse(.object(["model": .string("battery.glb"), "look": .string("toon")]))
         let l = min(max(level, 0.02), 1)
-        let charging = watts > 0
-        o.clip = charging ? "charging" : "idle"
-        o.loop = charging
+        // Taking charge: power going in and not full. Plugged in but full or
+        // paused (charge limit, heat) is at rest like on battery.
+        let charging = watts > 0 && l < 0.995
+        // Only the popover animates. A clip looping in the bar redraws it
+        // all the time and starves the bar's clicks, so the bar shows a
+        // still: the wavy front and the glow say it's charging.
+        let animate = charging && !compact
+        o.clip = animate ? "charging" : "idle"
+        o.loop = animate
         // Idle is a still pose that plays once and freezes.
-        o.speed = charging ? speed(watts) : 1
-        // Turned so the cap end shows; closer than the fit to the model's
+        o.speed = animate ? speed(watts) : 1
+        // The bar shows it straight side-on, lying flat. The popover turns it
+        // so the plus end shows and sees it a little from above, so the
+        // liquid's top shows. Both sit closer than the fit to the model's
         // bounding sphere, since a battery is much wider than tall.
-        o.yaw = compact ? 22 : 30
-        o.zoom = compact ? 1.75 : 1.6
+        o.yaw = compact ? 0 : 30
+        o.pitch = compact ? 0 : 18
+        o.zoom = compact ? 1.65 : 1.35
         let c = rgb(level: l)
         let edge = -innerLength / 2 + max(innerLength * l, 0.14)
         // The body stops short of the front, so the wave hides its end.
         o.parts["liquid"] = PartOverride(color: hex(c), scale: [max(innerLength * l - 0.07, 0.01) / innerLength, 1, 1])
-        o.parts["top"] = PartOverride(color: hex(c + (SIMD3(repeating: 255) - c) * 0.4))
-        o.parts["front"] = PartOverride(color: hex(c), position: [edge, 0, 0])
+        // Wavy end while charging, flat and still on battery; their faces a
+        // shade darker than the liquid, so the end reads as a surface.
+        o.parts["front"] = PartOverride(visible: charging, color: hex(c), position: [edge, 0, 0])
+        o.parts["flat"] = PartOverride(visible: !charging, color: hex(c), position: [edge, 0, 0])
+        o.parts["wave"] = PartOverride(color: hex(c * 0.72))
+        o.parts["flatface"] = PartOverride(color: hex(c * 0.72))
         for k in 0..<8 {
-            o.parts["dash\(k)"] = PartOverride(visible: charging, color: hex(c))
+            o.parts["dash\(k)"] = PartOverride(visible: animate, color: hex(c))
         }
         return o
     }

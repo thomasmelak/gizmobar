@@ -261,7 +261,11 @@ final class ModelSceneHost: NSView {
         guard let scene, let options else { return }
         let yaw = (Float(options.yaw) + yawOffset + spinAngle) * .pi / 180
         let distance = scene.radius / sin(15 * .pi / 180) * 1.05 / Float(max(options.zoom, 0.2))
-        let pos = scene.center + SIMD3(sin(yaw) * distance, scene.radius * 0.25, cos(yaw) * distance)
+        var pos = scene.center + SIMD3(sin(yaw) * distance, scene.radius * 0.25, cos(yaw) * distance)
+        if let p = options.pitch {
+            let pitch = Float(p) * .pi / 180
+            pos = scene.center + SIMD3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * distance
+        }
         camera.look(at: scene.center, from: pos, relativeTo: nil)
     }
 

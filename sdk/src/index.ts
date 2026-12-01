@@ -58,7 +58,8 @@ export interface SceneOptions {
   size?: number;
   /** Degrees per second, or "slow" | "medium" | "fast". */
   spin?: number | "slow" | "medium" | "fast";
-  camera?: { yaw?: number };
+  /** yaw: degrees around; pitch: degrees above the model's centre. */
+  camera?: { yaw?: number; pitch?: number };
   /** Clip playback rate; 1 = as authored. */
   speed?: number;
   /** > 1 moves the camera closer than the fit to the model's bounding sphere (wide models). */

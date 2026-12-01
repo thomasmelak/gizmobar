@@ -131,7 +131,8 @@ struct SceneOptionsTests {
         #expect(o.speed == 2 && o.zoom == 1.5)
         #expect(o.parts["liquid"]?.scale == [0.4, 1, 1] && o.parts["liquid"]?.position == [1, 0, 0])
         let d = SceneOptions.parse(["model": "m.glb"])
-        #expect(d.speed == 1 && d.zoom == 1)
+        #expect(d.speed == 1 && d.zoom == 1 && d.pitch == nil)
+        #expect(SceneOptions.parse(["camera": ["pitch": 18]]).pitch == 18)
     }
 }
 
