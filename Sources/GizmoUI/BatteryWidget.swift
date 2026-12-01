@@ -74,21 +74,23 @@ struct BatteryPopover: View {
                     }
                 }
                 if b.external {
-                    ChargeTank(level: b.fraction, watts: b.chargingWatts)
-                        .frame(height: 130)
-                        .overlay(alignment: .bottomLeading) {
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(b.percentLabel).font(.custom(t.font, size: t.fontSize + 6).weight(.semibold).monospacedDigit())
-                                if b.chargingWatts > 0 {
-                                    Text(String(format: "%.0f W", b.chargingWatts))
-                                        .font(.custom(t.font, size: t.fontSize).monospacedDigit())
-                                        .foregroundStyle(ChargeTank.color(ChargeTank.rgb(level: b.fraction)))
-                                }
+                    // The tank, then the percent and power under it, centred.
+                    VStack(spacing: 10) {
+                        ChargeTank(level: b.fraction, watts: b.chargingWatts)
+                            .frame(height: 120)
+                            .help("Drag to turn")
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(b.percentLabel).font(.custom(t.font, size: t.fontSize + 8).weight(.semibold).monospacedDigit())
+                                .foregroundStyle(Color(hex: t.label))
+                            if b.chargingWatts > 0 {
+                                Text(String(format: "%.0f W", b.chargingWatts))
+                                    .font(.custom(t.font, size: t.fontSize + 1).monospacedDigit())
+                                    .foregroundStyle(ChargeTank.color(ChargeTank.rgb(level: b.fraction)))
                             }
-                            .foregroundStyle(Color(hex: t.label))
-                            .padding(.leading, 4)
                         }
-                        .animation(.easeInOut(duration: 0.8), value: b.fraction)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
                     PopupDivider()
                 }
                 PopupRow(icon: b.symbol, text: "State     \(b.stateLabel)", iconColor: toneColor(b.tone, t), action: settings)
