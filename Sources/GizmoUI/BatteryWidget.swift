@@ -17,16 +17,29 @@ struct BatteryWidget: View {
                     if b.external {
                         // On the charger: the liquid tank fills with the charge.
                         ChargeTank(level: b.fraction, watts: b.chargingWatts, compact: true)
-                            .frame(width: 36, height: 20)
+                            .frame(width: 40, height: 22)
                     } else {
                         Image(systemName: b.symbol)
                             .font(.system(size: 15, weight: .light))
                             .foregroundStyle(Color(hex: toneColor(b.tone, t)))
                     }
-                    Text(b.percentLabel)
-                        .font(.custom(t.font, size: t.fontSize).monospacedDigit())
-                        .foregroundStyle(Color(hex: t.label))
+                    if b.external {
+                        // Percent over the charging power, in the liquid's colour.
+                        VStack(alignment: .leading, spacing: -1) {
+                            Text(b.percentLabel)
+                                .font(.custom(t.font, size: t.fontSize).weight(.semibold).monospacedDigit())
+                                .foregroundStyle(Color(hex: t.label))
+                            Text(b.chargingWatts > 0 ? String(format: "%.0f W", b.chargingWatts) : (b.full ? "Charged" : "On power"))
+                                .font(.custom(t.font, size: t.fontSize - 2).monospacedDigit())
+                                .foregroundStyle(ChargeTank.color(ChargeTank.rgb(b.chargingWatts)))
+                        }
                         .frame(minWidth: 46, alignment: .leading)
+                    } else {
+                        Text(b.percentLabel)
+                            .font(.custom(t.font, size: t.fontSize).monospacedDigit())
+                            .foregroundStyle(Color(hex: t.label))
+                            .frame(minWidth: 46, alignment: .leading)
+                    }
                 }
             }
             .barAction(onHover: { hovering = $0 }) { showing.toggle() }
