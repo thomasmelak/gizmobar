@@ -243,6 +243,11 @@ final class VisualizerRenderer {
         var opacity: Float = 1
         /// 1 on a beat, falling to 0.
         var pulse: Float = 0
+        /// Copies of the field across the drawn width: 1 draws it once;
+        /// more mirrors it outward on both sides (full screen).
+        var span: Float = 1
+        /// Vertices per drawn ridge (`points` times `span`).
+        var vpoints: UInt32 = 64
     }
 
     /// Camera and size of the ridge field per placement.
@@ -375,14 +380,17 @@ final class VisualizerRenderer {
         history.withUnsafeBytes { buf.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
 
         let aspect = viewport.x / max(viewport.y, 1)
-        // Full screen flies over a landscape that runs past both sides and
-        // down to the bottom edge; elsewhere the whole field fits the view.
-        let (mvp, width) = config.placement == .fullscreen
+        // Full screen flies over a landscape: the whole spectrum spans the
+        // front edge, mirrored copies carry it past both sides, and the
+        // front ridge sits on the bottom edge. Elsewhere the field fits the view.
+        let (mvp, width, span) = config.placement == .fullscreen
             ? Self.landscape(r, aspect: aspect)
-            : (Self.fitted(r, aspect: aspect, margin: SIMD2(4, 4) / viewport * 2), r.width)
+            : (Self.fitted(r, aspect: aspect, margin: SIMD2(4, 4) / viewport * 2), r.width, Float(1))
+        let vp = min(Int((Float(p) * span).rounded(.up)), 8192)
         var u = Uniforms(mvp: mvp, c0: colors[0], c1: colors[1], c2: colors[2], viewport: viewport,
                          width: width, height: r.height, gap: r.gap, lineWidth: r.lineWidth * scale * (1 + pulse * 0.6),
-                         rows: UInt32(rows), points: UInt32(p), head: UInt32(head), opacity: config.opacity, pulse: pulse)
+                         rows: UInt32(rows), points: UInt32(p), head: UInt32(head), opacity: config.opacity, pulse: pulse,
+                         span: span, vpoints: UInt32(vp))
         let stride = MemoryLayout<Uniforms>.stride
         enc.setVertexBytes(&u, length: stride, index: 0)
         enc.setFragmentBytes(&u, length: stride, index: 0)
@@ -391,17 +399,17 @@ final class VisualizerRenderer {
         // 1. Each ridge's silhouette, depth only, so ridges hide the ones behind.
         enc.setRenderPipelineState(pipelines.fill)
         enc.setDepthStencilState(pipelines.writeDepth)
-        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: p * 2, instanceCount: rows)
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: vp * 2, instanceCount: rows)
         // 2. A soft glow under the front ridge.
         if r.glow {
             enc.setRenderPipelineState(pipelines.glow)
             enc.setDepthStencilState(pipelines.noDepth)
-            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: p * 2, instanceCount: 1)
+            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: vp * 2, instanceCount: 1)
         }
         // 3. The ridge lines, as screen-space ribbons.
         enc.setRenderPipelineState(pipelines.line)
         enc.setDepthStencilState(pipelines.testDepth)
-        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: p * 2, instanceCount: rows)
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: vp * 2, instanceCount: rows)
     }
 
     // MARK: Bars
@@ -500,10 +508,11 @@ final class VisualizerRenderer {
     }
 
     /// The camera for `r`, scaled so the front ridge's base sits on the
-    /// bottom edge and the highest peak reaches `top` (in NDC), with the
-    /// field made wide enough that even the farthest ridge runs past both
-    /// sides. Returns the matrix and that width.
-    static func landscape(_ r: Ridge, aspect: Float, top: Float = 0.75) -> (simd_float4x4, Float) {
+    /// bottom edge and the highest peak reaches `top` (in NDC). The field's
+    /// width is set so the whole spectrum spans the front edge exactly;
+    /// `span` copies of it (mirrored outward) reach past both sides even at
+    /// the farthest ridge. Returns the matrix, the field width and the span.
+    static func landscape(_ r: Ridge, aspect: Float, top: Float = 0.75) -> (simd_float4x4, Float, Float) {
         let mvp = perspective(fovY: r.fov * .pi / 180, aspect: aspect, near: 0.1, far: 50)
             * lookAt(eye: r.eye, target: r.target, up: [0, 1, 0])
         func ndc(_ p: SIMD3<Float>) -> SIMD2<Float> {
@@ -515,11 +524,13 @@ final class VisualizerRenderer {
         let peak = max(ndc([0, r.height, 0]).y, ndc([0, r.height, back]).y)
         let s = (top + 1) / max(peak - base, 1e-4)
         let ty = -1 - base * s
-        // Half the farthest ridge's width per unit of field width, on screen.
-        let perUnit = ndc([1, 0, back]).x * s
-        let width = max(r.width, 2 / max(perUnit, 1e-4) * 1.04)
+        // On-screen half width per unit of field width, front and back.
+        let front = ndc([1, 0, 0]).x * s
+        let far = ndc([1, 0, back]).x * s
+        let width = 2 / max(front, 1e-4)
+        let span = max(1, front / max(far, 1e-4) * 1.04)
         let fit = simd_float4x4(columns: ([s, 0, 0, 0], [0, s, 0, 0], [0, 0, 1, 0], [0, ty, 0, 1]))
-        return (fit * mvp, width)
+        return (fit * mvp, width, span)
     }
 
     static func perspective(fovY: Float, aspect: Float, near: Float, far: Float) -> simd_float4x4 {
@@ -589,6 +600,8 @@ final class VisualizerRenderer {
         uint rows, points, head;
         float opacity;
         float pulse;
+        float span;
+        uint vpoints;
     };
 
     static float3 pal(constant Uniforms& u, float t) {
@@ -596,12 +609,26 @@ final class VisualizerRenderer {
         return t < 0.5 ? mix(u.c0.rgb, u.c1.rgb, t * 2.0) : mix(u.c1.rgb, u.c2.rgb, t * 2.0 - 1.0);
     }
 
+    // Where drawn vertex `p` falls in the field, -1 (left edge) to 1 (right
+    // edge). Past the edges (span > 1) the field folds back on itself, so
+    // copies are mirrored outward and each side keeps its own channel.
+    static float fieldPos(constant Uniforms& u, uint p) {
+        float c = (float(p) / float(u.vpoints - 1) * 2.0 - 1.0) * u.span;
+        float m = fmod(abs(c), 2.0);
+        float a = m > 1.0 ? 2.0 - m : m;
+        return c < 0.0 ? -a : a;
+    }
+
     // Row 0 is the front. The newest ridge rises at the back and each one
     // travels toward the viewer as it ages, like terrain passing beneath.
     static float3 ridgePoint(constant Uniforms& u, const device float* h, uint row, uint p) {
         uint slot = (u.head + (u.rows - 1u - row)) % u.rows;
-        float x = (float(p) / float(u.points - 1) - 0.5) * u.width;
-        return float3(x, h[slot * u.points + p] * u.height, -float(row) * u.gap);
+        float x = (float(p) / float(u.vpoints - 1) - 0.5) * u.width * u.span;
+        float q = (fieldPos(u, p) * 0.5 + 0.5) * float(u.points - 1);
+        uint i0 = min(uint(q), u.points - 1);
+        uint i1 = min(i0 + 1, u.points - 1);
+        float y = mix(h[slot * u.points + i0], h[slot * u.points + i1], q - float(i0));
+        return float3(x, y * u.height, -float(row) * u.gap);
     }
 
     struct Plain { float4 pos [[position]]; };
@@ -624,7 +651,7 @@ final class VisualizerRenderer {
         if (!top) w.y = 0.0;
         Glow o;
         o.pos = u.mvp * float4(w, 1.0);
-        o.color = pal(u, abs(float(p) / float(u.points - 1) * 2.0 - 1.0) * 0.9);
+        o.color = pal(u, abs(fieldPos(u, p)) * 0.9);
         o.v = top ? 1.0 : 0.0;
         return o;
     }
@@ -640,7 +667,7 @@ final class VisualizerRenderer {
         uint p = vid / 2;
         float side = (vid % 2 == 0) ? -1.0 : 1.0;
         uint pa = p == 0 ? 0 : p - 1;
-        uint pb = min(p + 1, u.points - 1);
+        uint pb = min(p + 1, u.vpoints - 1);
         float4 c = u.mvp * float4(ridgePoint(u, h, row, p), 1.0);
         float4 a = u.mvp * float4(ridgePoint(u, h, row, pa), 1.0);
         float4 b = u.mvp * float4(ridgePoint(u, h, row, pb), 1.0);
@@ -653,7 +680,7 @@ final class VisualizerRenderer {
         o.pos = c;
         o.pos.xy += n * side * extent / half_vp * c.w;
         float t = float(row) / float(u.rows);
-        float uu = abs(float(p) / float(u.points - 1) * 2.0 - 1.0);
+        float uu = abs(fieldPos(u, p));
         o.color = pal(u, uu * 0.9 + t * 0.3);
         o.alpha = min(pow(1.0 - t, 1.6) * (row == 0 ? 1.0 : 0.75) * (1.0 + u.pulse), 1.0) * u.opacity;
         o.color = mix(o.color, float3(1.0), u.pulse * 0.35);

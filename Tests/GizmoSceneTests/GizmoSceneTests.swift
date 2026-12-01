@@ -264,16 +264,19 @@ struct SceneOptionsTests {
         }
     }
 
-    /// Full screen: the front ridge's base is on the bottom edge, the
-    /// farthest ridge runs past both sides, and peaks stay below the top.
+    /// Full screen: the front ridge's base is on the bottom edge, the whole
+    /// spectrum spans the front edge exactly, its mirrored copies run past
+    /// both sides at the farthest ridge, and peaks stay below the top.
     @Test @MainActor func fullscreenLandscapeFillsTheView() {
         let r = VisualizerRenderer.Ridge.for(.fullscreen)
         for aspect in [Float(3400) / 1264, Float(16) / 10, Float(1)] {
-            let (mvp, width) = VisualizerRenderer.landscape(r, aspect: aspect)
+            let (mvp, width, span) = VisualizerRenderer.landscape(r, aspect: aspect)
             func ndc(_ p: SIMD3<Float>) -> SIMD2<Float> { let q = mvp * SIMD4(p, 1); return SIMD2(q.x, q.y) / q.w }
             let back = -Float(r.rows - 1) * r.gap
             #expect(abs(ndc([0, 0, 0]).y + 1) < 1e-3, "aspect \(aspect)")
-            #expect(ndc([-width / 2, 0, back]).x <= -1 && ndc([width / 2, 0, back]).x >= 1, "aspect \(aspect)")
+            #expect(abs(ndc([width / 2, 0, 0]).x - 1) < 1e-3, "aspect \(aspect)")
+            let total = width * span
+            #expect(ndc([-total / 2, 0, back]).x <= -1 && ndc([total / 2, 0, back]).x >= 1, "aspect \(aspect)")
             #expect(ndc([0, r.height, 0]).y <= 0.76 && ndc([0, r.height, back]).y <= 0.76, "aspect \(aspect)")
         }
     }
