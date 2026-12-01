@@ -54,7 +54,7 @@ struct ChargeTank: View {
         // Turned so the cap end shows; closer than the fit to the model's
         // bounding sphere, since a battery is much wider than tall.
         o.yaw = compact ? 22 : 30
-        o.zoom = compact ? 1.75 : 1.3
+        o.zoom = compact ? 1.75 : 1.6
         o.parts["liquid"] = PartOverride(color: hex(rgb(level: l)), scale: [l, 1, 1])
         for (k, spot) in bubbleSpots.enumerated() {
             o.parts["bubble\(k)"] = PartOverride(visible: charging && spot < l - 0.03)

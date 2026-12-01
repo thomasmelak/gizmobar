@@ -134,7 +134,7 @@ def add_mesh(mesh, material):
     return len(meshes) - 1
 
 materials = [
-    {"name": "glass", "pbrMetallicRoughness": {"baseColorFactor": [0.92, 0.96, 1.0, 0.22], "metallicFactor": 0.0, "roughnessFactor": 0.08}, "alphaMode": "BLEND"},
+    {"name": "glass", "pbrMetallicRoughness": {"baseColorFactor": [0.85, 0.92, 1.0, 0.38], "metallicFactor": 0.0, "roughnessFactor": 0.15}, "alphaMode": "BLEND"},
     {"name": "metal", "pbrMetallicRoughness": {"baseColorFactor": [0.78, 0.78, 0.8, 1], "metallicFactor": 1.0, "roughnessFactor": 0.3}},
     {"name": "liquid", "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1], "metallicFactor": 0.0, "roughnessFactor": 0.2}},
     {"name": "shine", "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 0.45], "metallicFactor": 0.0, "roughnessFactor": 0.1}, "alphaMode": "BLEND"},
