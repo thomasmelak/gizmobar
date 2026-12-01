@@ -1,4 +1,5 @@
 import AppKit
+import Metal
 import SceneKit
 import SwiftUI
 import GizmoCore
@@ -8,22 +9,20 @@ import GizmoCore
 /// bubbles rise through it; the charging power sets how fast both move, the
 /// charge sets its colour (red when low to green when full). In the popover
 /// it can be dragged to turn it.
-struct ChargeTank: NSViewRepresentable {
+struct ChargeTank: View {
     /// 0...1.
     let level: Double
     /// Power going into the battery, W. 0 when not charging.
     let watts: Double
-    /// Bar size: fewer frames, no bubbles, no dragging.
+    /// Bar size: drawn as still frames, no bubbles, no dragging.
     var compact = false
 
-    func makeNSView(context: Context) -> ChargeTankView {
-        let v = ChargeTankView(compact: compact)
-        v.update(level: level, watts: watts)
-        return v
-    }
-
-    func updateNSView(_ v: ChargeTankView, context: Context) {
-        v.update(level: level, watts: watts)
+    var body: some View {
+        if compact {
+            ChargeTankFrames(level: level, watts: watts)
+        } else {
+            ChargeTankLive(level: level, watts: watts)
+        }
     }
 
     // MARK: Colour
@@ -57,39 +56,91 @@ struct ChargeTank: NSViewRepresentable {
     static func speed(_ w: Double) -> Double { w <= 0 ? 0.15 : 0.5 + w.squareRoot() / 3.2 }
 }
 
+/// The popover's tank: a live SceneKit view you can drag to turn.
+private struct ChargeTankLive: NSViewRepresentable {
+    let level: Double
+    let watts: Double
+
+    func makeNSView(context: Context) -> ChargeTankView {
+        let v = ChargeTankView()
+        v.tank.update(level: level, watts: watts)
+        return v
+    }
+
+    func updateNSView(_ v: ChargeTankView, context: Context) {
+        v.tank.update(level: level, watts: watts)
+    }
+}
+
+/// The bar's tank: the same scene rendered off screen into images. A live
+/// SceneKit view in the bar's panel stops the bar's items taking clicks, so
+/// the bar only ever shows plain images.
+private struct ChargeTankFrames: View {
+    let level: Double
+    let watts: Double
+    @State private var renderer = TankFrameRenderer()
+
+    var body: some View {
+        GeometryReader { geo in
+            // Slower when the liquid barely moves (not charging).
+            TimelineView(.animation(minimumInterval: watts > 0 ? 1.0 / 24 : 1.0 / 10)) { ctx in
+                Image(nsImage: renderer.frame(level: level, watts: watts, size: geo.size, at: ctx.date))
+                    .resizable()
+            }
+        }
+    }
+}
+
 @MainActor
-final class ChargeTankView: SCNView {
+final class TankFrameRenderer {
+    let tank = TankScene(compact: true)
+    private let renderer: SCNRenderer?
+
+    init() {
+        renderer = MTLCreateSystemDefaultDevice().map { SCNRenderer(device: $0, options: nil) }
+        renderer?.scene = tank.scene
+        renderer?.pointOfView = tank.cameraNode
+    }
+
+    func frame(level: Double, watts: Double, size: CGSize, at date: Date) -> NSImage {
+        tank.update(level: level, watts: watts)
+        guard let renderer, size.width > 0, size.height > 0 else { return NSImage(size: size) }
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        let t = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600)
+        let image = renderer.snapshot(atTime: t, with: CGSize(width: size.width * scale, height: size.height * scale),
+                                      antialiasingMode: .multisampling4X)
+        image.size = size
+        return image
+    }
+}
+
+/// The battery scene: glass shell, cap and liquid, shared by the live
+/// view and the bar's frames.
+@MainActor
+final class TankScene {
     // Inside of the shell, scene units.
     static let innerWidth: CGFloat = 1.86
     static let innerSize: CGFloat = 0.74
 
     private let compact: Bool
+    private(set) var scene = SCNScene()
+    let cameraNode = SCNNode()
     private let battery = SCNNode()
     private let liquid = SCNNode()
     private let bubbles = SCNParticleSystem()
     private var level: Double = -1
     private var watts: Double = -1
     /// Yaw (x) and pitch (y), radians.
-    private var turn: CGPoint
-    private var dragFrom: CGPoint?
+    var turn: CGPoint { didSet { applyTurn() } }
 
     init(compact: Bool) {
         self.compact = compact
         // Flatter in the bar, so it reads as a battery at 24 points tall.
         turn = compact ? CGPoint(x: -0.3, y: 0.18) : CGPoint(x: -0.45, y: 0.32)
-        super.init(frame: .zero, options: nil)
-        backgroundColor = .clear
-        antialiasingMode = .multisampling4X
-        preferredFramesPerSecond = compact ? 30 : 60
-        rendersContinuously = true
-        // The bar's clicks belong to the pill: no gesture handling here.
-        if compact { gestureRecognizers = [] }
         scene = makeScene()
+        scene.background.contents = NSColor.clear
         applyTurn()
     }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
 
     // MARK: Scene
 
@@ -99,7 +150,6 @@ final class ChargeTankView: SCNView {
         let camera = SCNCamera()
         camera.fieldOfView = 24
         camera.zNear = 0.1
-        let cameraNode = SCNNode()
         cameraNode.camera = camera
         // Close enough that the battery fills the pill, with a few points
         // left above and below it.
@@ -247,11 +297,29 @@ final class ChargeTankView: SCNView {
         }
     }
 
-    // MARK: Turning
-
     private func applyTurn() {
         battery.eulerAngles = SCNVector3(turn.y, turn.x, 0)
     }
+}
+
+/// The popover's live view of the scene; drag to turn it.
+@MainActor
+final class ChargeTankView: SCNView {
+    let tank = TankScene(compact: false)
+    private var dragFrom: CGPoint?
+
+    init() {
+        super.init(frame: .zero, options: nil)
+        backgroundColor = .clear
+        antialiasingMode = .multisampling4X
+        preferredFramesPerSecond = 60
+        rendersContinuously = true
+        scene = tank.scene
+        pointOfView = tank.cameraNode
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
     override func mouseDown(with event: NSEvent) {
         dragFrom = convert(event.locationInWindow, from: nil)
@@ -260,16 +328,14 @@ final class ChargeTankView: SCNView {
     override func mouseDragged(with event: NSEvent) {
         guard let from = dragFrom else { return }
         let p = convert(event.locationInWindow, from: nil)
+        var turn = tank.turn
         turn.x += (p.x - from.x) * 0.012
         turn.y = min(max(turn.y - (p.y - from.y) * 0.012, -1.2), 1.2)
+        tank.turn = turn
         dragFrom = p
-        applyTurn()
     }
 
     override func mouseUp(with event: NSEvent) {
         dragFrom = nil
     }
-
-    // The bar pill passes clicks through to the pill's own action.
-    override func hitTest(_ point: NSPoint) -> NSView? { compact ? nil : super.hitTest(point) }
 }
