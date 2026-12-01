@@ -287,7 +287,8 @@ final class ModelSceneHost: NSView {
             let visible: Bool? = { if case .bool(let b)? = c.payload["visible"] { return b }; return nil }()
             scene?.apply(part: part, PartOverride(visible: visible, color: c.payload["color"]?.string,
                                                  rotation: c.payload["rotation"]?.array?.compactMap(num),
-                                                 scale: c.payload["scale"]?.array?.compactMap(num)))
+                                                 scale: c.payload["scale"]?.array?.compactMap(num),
+                                                 position: c.payload["position"]?.array?.compactMap(num)))
         default: break
         }
         wake()

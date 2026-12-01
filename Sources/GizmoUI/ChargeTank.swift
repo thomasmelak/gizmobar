@@ -4,10 +4,11 @@ import GizmoCore
 import GizmoScene
 
 /// The battery as a 3D model (models/battery.glb, made by
-/// scripts/make-battery-model.py): a glass shell with a metal cap, holding
-/// liquid filled to the charge. The charge sets the liquid's length and
-/// colour (red when low to green when full); while charging, bubbles rise
-/// through it, faster with more power.
+/// scripts/make-battery-model.py) in the toon look: a dark see-through box
+/// with outlined edges and a cap, holding flat-coloured liquid with a wavy
+/// front. The charge sets how far the liquid reaches and its colour (red
+/// when low to green when full); while charging, streaks travel along the
+/// tank and the front sways, faster with more power.
 ///
 /// It's drawn by the same model engine as plugin models (the status pet),
 /// never by a live 3D view of its own: that engine shows a still image
@@ -39,12 +40,11 @@ struct ChargeTank: View {
         return fm.fileExists(atPath: src.path) ? src : nil
     }()
 
-    /// Bubbles' x along the inside, as a fraction of its length (see the
-    /// model script).
-    static let bubbleSpots = (0..<8).map { 0.07 + 0.86 * Double($0) / 7 }
+    /// Inside length of the tank, scene units (see the model script).
+    static let innerLength = 1.94
 
     static func options(level: Double, watts: Double, compact: Bool) -> SceneOptions {
-        var o = SceneOptions.parse(.object(["model": .string("battery.glb"), "look": .string("pbr")]))
+        var o = SceneOptions.parse(.object(["model": .string("battery.glb"), "look": .string("toon")]))
         let l = min(max(level, 0.02), 1)
         let charging = watts > 0
         o.clip = charging ? "charging" : "idle"
@@ -55,9 +55,14 @@ struct ChargeTank: View {
         // bounding sphere, since a battery is much wider than tall.
         o.yaw = compact ? 22 : 30
         o.zoom = compact ? 1.75 : 1.6
-        o.parts["liquid"] = PartOverride(color: hex(rgb(level: l)), scale: [l, 1, 1])
-        for (k, spot) in bubbleSpots.enumerated() {
-            o.parts["bubble\(k)"] = PartOverride(visible: charging && spot < l - 0.03)
+        let c = rgb(level: l)
+        let edge = -innerLength / 2 + max(innerLength * l, 0.14)
+        // The body stops short of the front, so the wave hides its end.
+        o.parts["liquid"] = PartOverride(color: hex(c), scale: [max(innerLength * l - 0.07, 0.01) / innerLength, 1, 1])
+        o.parts["top"] = PartOverride(color: hex(c + (SIMD3(repeating: 255) - c) * 0.4))
+        o.parts["front"] = PartOverride(color: hex(c), position: [edge, 0, 0])
+        for k in 0..<8 {
+            o.parts["dash\(k)"] = PartOverride(visible: charging, color: hex(c))
         }
         return o
     }
@@ -90,6 +95,6 @@ struct ChargeTank: View {
         return String(format: "#%02x%02x%02x", v(c.x), v(c.y), v(c.z))
     }
 
-    /// Bubble speed: a slow rise on a trickle, quick at full power.
+    /// Streak speed: slow on a trickle, quick at full power.
     static func speed(_ w: Double) -> Double { w <= 0 ? 0 : 0.4 + w.squareRoot() / 6 }
 }

@@ -56,7 +56,8 @@ public struct SceneOptions: Sendable, Equatable {
             for (name, p) in parts {
                 o.parts[name] = PartOverride(visible: bool(p["visible"]), color: p["color"]?.string,
                                              rotation: p["rotation"]?.array?.compactMap { num($0) },
-                                             scale: p["scale"]?.array?.compactMap { num($0) })
+                                             scale: p["scale"]?.array?.compactMap { num($0) },
+                                             position: p["position"]?.array?.compactMap { num($0) })
             }
         }
         o.markers = (v["markers"]?.array ?? []).compactMap { m in

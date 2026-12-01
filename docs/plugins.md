@@ -125,9 +125,13 @@ ui.scene({
   cross-fades over `blend` seconds. `ctx.scene.play(clip, { once })` plays
   one on top and returns to the current clip; `ctx.scene.clips()` lists
   them once the model has loaded.
-- **Parts**: `parts` and `ctx.scene.set(name, { color, visible, rotation, scale })`
-  change glTF nodes by name. `scale` survives clips, so a part can show a
-  level (a bar filling up) while an animation plays. `ctx.scene.on("click", (part) => ...)` tells
+- **Parts**: `parts` and `ctx.scene.set(name, { color, visible, rotation, scale, position })`
+  change glTF nodes by name. `scale` and `position` survive clips, so a
+  part can show a level (a bar filling up) while an animation plays.
+- **Toon materials**: in the toon look a material's glTF `extras` can set
+  `{"gizmo": {"faces": "inside"}}` to draw only its inner walls (a
+  see-through box whose far walls show) or `{"gizmo": {"outline": false}}`
+  for no outline (thin lines). Transparent materials get no outline. `ctx.scene.on("click", (part) => ...)` tells
   you which node was clicked.
 - **Looks**: `toon` is flat color with an outline (the default; the outline needs macOS 15), `pbr` uses
   the model's own materials and lighting, `unlit` is flat color only.

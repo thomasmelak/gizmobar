@@ -35,6 +35,12 @@ public struct GLTFDocument: Sendable {
         public var metallic: Float
         public var roughness: Float
         public var emissive: SIMD3<Float>
+        /// `extras.gizmo.faces: "inside"`: only the inner (back) faces
+        /// draw, so the far walls show and the near ones don't hide what's
+        /// inside (a see-through box in toon look).
+        public var insideOnly = false
+        /// `extras.gizmo.outline: false`: no toon outline (thin lines).
+        public var outline = true
     }
 
     public struct Image: Sendable {
@@ -238,7 +244,9 @@ public struct GLTFDocument: Sendable {
                 baseColorTexture: (pbr["baseColorTexture"] as? [String: Any])?["index"] as? Int,
                 metallic: (pbr["metallicFactor"] as? NSNumber)?.floatValue ?? 1,
                 roughness: (pbr["roughnessFactor"] as? NSNumber)?.floatValue ?? 1,
-                emissive: em.count == 3 ? SIMD3(em[0], em[1], em[2]) : .zero
+                emissive: em.count == 3 ? SIMD3(em[0], em[1], em[2]) : .zero,
+                insideOnly: ((m["extras"] as? [String: Any])?["gizmo"] as? [String: Any])?["faces"] as? String == "inside",
+                outline: ((m["extras"] as? [String: Any])?["gizmo"] as? [String: Any])?["outline"] as? Bool ?? true
             ))
         }
 

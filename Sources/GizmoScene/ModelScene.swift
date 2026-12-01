@@ -88,6 +88,8 @@ public final class ModelScene {
             case .toon, .unlit:
                 var u = UnlitMaterial(color: color)
                 if let tex { u.color = .init(tint: color, texture: .init(tex)) }
+                if c.w < 1 { u.blending = .transparent(opacity: .init(floatLiteral: c.w)) }
+                if m?.insideOnly == true, #available(macOS 15, *) { u.faceCulling = .front }
                 return u
             }
         }
@@ -115,7 +117,9 @@ public final class ModelScene {
                     model.name = e.name
                     e.addChild(model)
                     materials[e.name, default: []].append(model)
-                    if look == .toon, #available(macOS 15, *) {
+                    let mat = p.material.flatMap { $0 < doc.materials.count ? doc.materials[$0] : nil }
+                    let outlined = (mat?.outline ?? true) && !(mat?.insideOnly ?? false) && (mat?.baseColor.w ?? 1) >= 1
+                    if look == .toon, outlined, #available(macOS 15, *) {
                         // Outline: the same mesh a bit larger, dark, showing only its back faces.
                         // Back-face-only materials need macOS 15; macOS 14 gets no outline.
                         var outline = UnlitMaterial(color: NSColor(white: 0.05, alpha: 1))
@@ -185,6 +189,11 @@ public final class ModelScene {
             if let r = o.rotation, r.count == 3 {
                 let rad = r.map { Float($0) * .pi / 180 }
                 e.orientation = simd_quatf(angle: rad[1], axis: [0, 1, 0]) * simd_quatf(angle: rad[0], axis: [1, 0, 0]) * simd_quatf(angle: rad[2], axis: [0, 0, 1])
+            }
+            if let p = o.position, p.count == 3 {
+                let t = SIMD3(Float(p[0]), Float(p[1]), Float(p[2]))
+                e.position = t
+                if let i = nodes.first(where: { $0.value === e })?.key { rest[i]?.translation = t }
             }
             if let s = o.scale, s.count == 3 {
                 let scale = SIMD3(Float(s[0]), Float(s[1]), Float(s[2]))

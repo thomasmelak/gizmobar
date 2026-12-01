@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
-"""Writes models/battery.glb: the battery widget's 3D model.
+"""Writes models/battery.glb: the battery widget's 3D model, for the toon
+look (flat colour, outlined edges, a see-through body).
 
 Parts (node names the app drives):
-  shell     rounded glass body
-  cap       metal terminal on the right end
-  liquid    the charge; its mesh starts at the inner left wall, so the app
+  body      the box's inner walls (only the far walls draw)
+  edges     the box's 12 edges as thin lines
+  cap       terminal on the right end
+  liquid    the charge: its mesh starts at the inner left wall, so the app
             sets its x scale to the charge (0...1) and tints it
-  shine     a lighter strip on the liquid's top (child of liquid)
-  bubble0-7 rise while charging; the app hides those past the liquid
-Clips: "idle" (still) first, then "charging" (bubbles rise, 2 s loop).
+  top       a lighter strip on the liquid's top (child of liquid)
+  front     the liquid's wavy front; the app moves it to the level
+  dash0-7   streaks that travel along the tank while charging
+Clips: "idle" (still) first, then "charging" (streaks travel, the front
+sways; 2 s loop).
 """
 import json, math, struct, sys
 from pathlib import Path
 
-INNER_W, INNER = 1.80, 0.72
-WALL = 0.07
-OUT_W, OUT = INNER_W + 2 * WALL, INNER + 2 * WALL
+W, H, D = 2.0, 0.86, 0.86        # outer box
+T = 0.03                          # wall
+IW, IH, ID = W - 2 * T, H - 2 * T, D - 2 * T
 
 def rounded_box(w, h, d, r, n=6):
     """A subdivided cube pushed out to a box with rounded edges."""
@@ -105,6 +109,62 @@ def shift(mesh, dx=0, dy=0, dz=0):
     p, n, i = mesh
     return [[x + dx, y + dy, z + dz] for x, y, z in p], n, i
 
+def box(x0, x1, y0, y1, z0, z1):
+    """Axis-aligned box with flat normals."""
+    pos, nor, idx = [], [], []
+    faces = [((1, 0, 0), [(x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1)]),
+             ((-1, 0, 0), [(x0, y0, z1), (x0, y1, z1), (x0, y1, z0), (x0, y0, z0)]),
+             ((0, 1, 0), [(x0, y1, z0), (x0, y1, z1), (x1, y1, z1), (x1, y1, z0)]),
+             ((0, -1, 0), [(x0, y0, z1), (x0, y0, z0), (x1, y0, z0), (x1, y0, z1)]),
+             ((0, 0, 1), [(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]),
+             ((0, 0, -1), [(x1, y0, z0), (x0, y0, z0), (x0, y1, z0), (x1, y1, z0)])]
+    for n, quad in faces:
+        b = len(pos)
+        pos += [list(q) for q in quad]; nor += [list(n)] * 4
+        idx += [b, b + 1, b + 2, b, b + 2, b + 3]
+    return pos, nor, idx
+
+def merge(*meshes):
+    pos, nor, idx = [], [], []
+    for p, n, i in meshes:
+        b = len(pos); pos += p; nor += n; idx += [x + b for x in i]
+    return pos, nor, idx
+
+def wavy_front(back, amp, depth, height, steps=24):
+    """A slab from x = back to a wavy face x = wave(y), as deep as the tank."""
+    def wave(y):
+        return amp * (math.sin(y * 7.5 + 1.0) * 0.7 + math.sin(y * 13.0 + 0.4) * 0.3)
+    pos, nor, idx = [], [], []
+    ys = [-height / 2 + height * k / steps for k in range(steps + 1)]
+    z0, z1 = -depth / 2, depth / 2
+    # front and back faces (z), as strips
+    for z, nz in ((z1, 1), (z0, -1)):
+        b = len(pos)
+        for y in ys:
+            pos += [[back, y, z], [wave(y), y, z]]; nor += [[0, 0, nz]] * 2
+        for k in range(steps):
+            a = b + 2 * k
+            idx += [a, a + 1, a + 3, a, a + 3, a + 2] if nz > 0 else [a, a + 3, a + 1, a, a + 2, a + 3]
+    # wavy face
+    b = len(pos)
+    for k, y in enumerate(ys):
+        dy = ys[1] - ys[0]
+        slope = (wave(y + 1e-3) - wave(y - 1e-3)) / 2e-3
+        l = math.hypot(1, slope); n = [1 / l, -slope / l, 0]
+        pos += [[wave(y), y, z0], [wave(y), y, z1]]; nor += [n, n]
+    for k in range(steps):
+        a = b + 2 * k
+        idx += [a, a + 2, a + 3, a, a + 3, a + 1]
+    # top, bottom, back
+    for y, ny in ((ys[-1], 1), (ys[0], -1)):
+        b = len(pos); x1 = wave(y)
+        pos += [[back, y, z0], [x1, y, z0], [x1, y, z1], [back, y, z1]]; nor += [[0, ny, 0]] * 4
+        idx += [b, b + 2, b + 1, b, b + 3, b + 2] if ny > 0 else [b, b + 1, b + 2, b, b + 2, b + 3]
+    b = len(pos)
+    pos += [[back, ys[0], z0], [back, ys[0], z1], [back, ys[-1], z1], [back, ys[-1], z0]]; nor += [[-1, 0, 0]] * 4
+    idx += [b, b + 1, b + 2, b, b + 2, b + 3]
+    return pos, nor, idx
+
 blob = bytearray()
 views, accessors, meshes = [], [], []
 
@@ -133,12 +193,20 @@ def add_mesh(mesh, material):
                                    "indices": add_accessor(i, "SCALAR", 5125), "material": material}]})
     return len(meshes) - 1
 
+def unlit(name, rgba, **gizmo):
+    m = {"name": name, "pbrMetallicRoughness": {"baseColorFactor": rgba, "metallicFactor": 0.0, "roughnessFactor": 1.0},
+         "extensions": {"KHR_materials_unlit": {}}}
+    if rgba[3] < 1: m["alphaMode"] = "BLEND"
+    if gizmo: m["extras"] = {"gizmo": gizmo}
+    return m
+
 materials = [
-    {"name": "glass", "pbrMetallicRoughness": {"baseColorFactor": [0.85, 0.92, 1.0, 0.38], "metallicFactor": 0.0, "roughnessFactor": 0.15}, "alphaMode": "BLEND"},
-    {"name": "metal", "pbrMetallicRoughness": {"baseColorFactor": [0.78, 0.78, 0.8, 1], "metallicFactor": 1.0, "roughnessFactor": 0.3}},
-    {"name": "liquid", "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1], "metallicFactor": 0.0, "roughnessFactor": 0.2}},
-    {"name": "shine", "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 0.45], "metallicFactor": 0.0, "roughnessFactor": 0.1}, "alphaMode": "BLEND"},
-    {"name": "bubble", "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 0.7], "metallicFactor": 0.0, "roughnessFactor": 0.1}, "alphaMode": "BLEND"},
+    unlit("walls", [0.075, 0.078, 0.085, 1], faces="inside"),
+    unlit("edges", [0.70, 0.71, 0.74, 1], outline=False),
+    unlit("cap", [0.62, 0.63, 0.66, 1]),
+    unlit("liquid", [1, 1, 1, 1], outline=False),
+    unlit("top", [1, 1, 1, 1], outline=False),
+    unlit("dash", [1, 1, 1, 1], outline=False),
 ]
 
 nodes = []
@@ -148,51 +216,67 @@ def node(name, mesh=None, t=(0, 0, 0), children=()):
     if children: n["children"] = list(children)
     nodes.append(n); return len(nodes) - 1
 
-shell = node("shell", add_mesh(rounded_box(OUT_W, OUT, OUT, 0.16), 0))
-cap = node("cap", add_mesh(cylinder_x(0.17, 0.16), 1), (OUT_W / 2 + 0.05, 0, 0))
-# Liquid mesh spans x 0...INNER_W from the inner left wall.
-liquid_mesh = shift(rounded_box(INNER_W, INNER, INNER, 0.08), dx=INNER_W / 2)
-shine_mesh = shift(rounded_box(INNER_W - 0.06, 0.02, INNER - 0.16, 0.009), dx=INNER_W / 2, dy=INNER / 2 + 0.006)
-shine = node("shine", add_mesh(shine_mesh, 3))
-liquid = node("liquid", add_mesh(liquid_mesh, 2), (-INNER_W / 2, 0, 0), [shine])
+hw, hh, hd = W / 2, H / 2, D / 2
+body = node("body", add_mesh(box(-hw, hw, -hh, hh, -hd, hd), 0))
+e = 0.011  # half the line width
+lines = []
+for y in (-hh, hh):
+    for z in (-hd, hd):
+        lines.append(box(-hw - e, hw + e, y - e, y + e, z - e, z + e))
+for x in (-hw, hw):
+    for z in (-hd, hd):
+        lines.append(box(x - e, x + e, -hh - e, hh + e, z - e, z + e))
+    for y in (-hh, hh):
+        lines.append(box(x - e, x + e, y - e, y + e, -hd - e, hd + e))
+edges = node("edges", add_mesh(merge(*lines), 1))
+cap = node("cap", add_mesh(box(0, 0.07, -0.17, 0.17, -0.11, 0.11), 2), (hw + 0.012, 0, 0))
 
-bubble_mesh = add_mesh(sphere(0.035), 4)
-LOW, HIGH = -INNER / 2 + 0.08, INNER / 2 - 0.06
-bubbles = []
+# Liquid spans x 0...IW from the inner left wall; the front covers its end.
+top = node("top", add_mesh(box(0, IW, IH / 2 - 0.004, IH / 2 + 0.006, -ID / 2, ID / 2), 4))
+liquid = node("liquid", add_mesh(box(0, IW, -IH / 2, IH / 2 - 0.004, -ID / 2, ID / 2), 3), (-IW / 2, 0, 0), [top])
+front = node("front", add_mesh(wavy_front(-0.14, 0.045, ID, IH), 3), (-IW / 2 + IW * 0.6, 0, 0))
+
+dash_mesh = add_mesh(box(-0.05, 0.05, -0.007, 0.007, -0.007, 0.007), 5)
+dashes = []
 for k in range(8):
-    x = -INNER_W / 2 + INNER_W * (0.07 + 0.86 * k / 7)
-    z = [0.15, -0.12, 0.05, -0.2, 0.2, -0.05, 0.12, -0.16][k]
-    bubbles.append((node("bubble%d" % k, bubble_mesh, (x, LOW, z)), x, z, k * 0.37 % 1))
+    y = -IH / 2 + 0.1 + (IH - 0.2) * k / 7
+    z = ID / 2 - 0.06 - (k % 3) * 0.12
+    dashes.append((node("dash%d" % k, dash_mesh, (IW / 2 - 0.08, y, z)), y, z, (k * 0.37) % 1))
 
-roots = [shell, cap, liquid] + [b[0] for b in bubbles]
+roots = [body, edges, cap, liquid, front] + [d[0] for d in dashes]
 
 anims = []
-# idle: one still key, everything at rest.
+X0, X1 = IW / 2 - 0.08, -IW / 2 + 0.08     # streaks run right to left
 idle_t = add_accessor([0.0, 0.05], "SCALAR")
 ch, sm = [], []
-for (n, x, z, _) in bubbles:
-    out = add_accessor([[x, LOW, z], [x, LOW, z]], "VEC3")
-    sm.append({"input": idle_t, "output": out, "interpolation": "LINEAR"})
+for (n, y, z, _) in dashes:
+    sm.append({"input": idle_t, "output": add_accessor([[X0, y, z], [X0, y, z]], "VEC3"), "interpolation": "LINEAR"})
     ch.append({"sampler": len(sm) - 1, "target": {"node": n, "path": "translation"}})
 anims.append({"name": "idle", "samplers": sm, "channels": ch})
 
 DUR = 2.0
 ch, sm = [], []
-for (n, x, z, phase) in bubbles:
-    # Rise from the bottom to the top, then jump back: keys just before
-    # and at the wrap keep the jump instant.
+for (n, y, z, phase) in dashes:
     wrap = (1 - phase) * DUR
     times = sorted(set([0.0, DUR] + ([wrap - 0.001, wrap] if 0.001 < wrap < DUR else [])))
-    def y_at(t):
+    def x_at(t):
         f = phase + t / DUR
-        return LOW + (HIGH - LOW) * (f if t < wrap else f - 1)
-    vals = [[x, y_at(t), z] for t in times]
-    sm.append({"input": add_accessor(times, "SCALAR"), "output": add_accessor(vals, "VEC3"), "interpolation": "LINEAR"})
+        f = f if t < wrap else f - 1
+        return X0 + (X1 - X0) * f
+    sm.append({"input": add_accessor(times, "SCALAR"), "output": add_accessor([[x_at(t), y, z] for t in times], "VEC3"), "interpolation": "LINEAR"})
     ch.append({"sampler": len(sm) - 1, "target": {"node": n, "path": "translation"}})
+# The front sways a little about its vertical axis.
+sway_t = [k * DUR / 8 for k in range(9)]
+def quat_y(a): return [0, math.sin(a / 2), 0, math.cos(a / 2)]
+def quat_z(a): return [0, 0, math.sin(a / 2), math.cos(a / 2)]
+sm.append({"input": add_accessor(sway_t, "SCALAR"),
+           "output": add_accessor([quat_z(0.06 * math.sin(2 * math.pi * t / DUR)) for t in sway_t], "VEC4"), "interpolation": "LINEAR"})
+ch.append({"sampler": len(sm) - 1, "target": {"node": front, "path": "rotation"}})
 anims.append({"name": "charging", "samplers": sm, "channels": ch})
 
 while len(blob) % 4: blob.append(0)
 gltf = {"asset": {"version": "2.0", "generator": "scripts/make-battery-model.py"}, "scene": 0,
+        "extensionsUsed": ["KHR_materials_unlit"],
         "scenes": [{"nodes": roots}], "nodes": nodes, "meshes": meshes, "materials": materials,
         "accessors": accessors, "bufferViews": views, "buffers": [{"byteLength": len(blob)}], "animations": anims}
 js = json.dumps(gltf, separators=(",", ":")).encode()
