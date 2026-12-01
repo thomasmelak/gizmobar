@@ -1044,7 +1044,7 @@ private struct ArtView: View {
                 // until the track's own art arrives.
                 Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
                     .blur(radius: Self.softBlur(size), opaque: true)
-                    .id(key)
+                    .id(key + "\u{1F}low")
                     .transition(.opacity)
             } else {
                 Image(systemName: "music.note").font(.system(size: 54, weight: .ultraLight)).foregroundStyle(Color(hex: tint))
@@ -1057,6 +1057,8 @@ private struct ArtView: View {
         .rotation3DEffect(.degrees(Double(-tilt.width) * 10), axis: (x: 0, y: 1, z: 0))
         .animation(.easeOut(duration: 0.2), value: tilt)
         .animation(.easeInOut(duration: 0.4), value: key)
+        // The sharp art fades in over the blurred stand-in when it loads.
+        .animation(.easeInOut(duration: 0.4), value: path)
         .onContinuousHover { phase in
             switch phase {
             case .active(let p): tilt = CGSize(width: (p.x - size / 2) / (size / 2), height: (p.y - size / 2) / (size / 2))
