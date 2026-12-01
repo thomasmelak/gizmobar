@@ -6,6 +6,8 @@ import TOMLDecoder
 public struct GizmoConfig: Sendable, Equatable, Decodable {
     public var bar: BarSettings
     public var theme: String
+    /// `[font]`: overrides the theme's font, from the fonts installed here.
+    public var font: FontSettings
     public var layout: Layout
     public var icons: IconSettings
     public var aerospace: AeroSpaceSettings
@@ -21,6 +23,7 @@ public struct GizmoConfig: Sendable, Equatable, Decodable {
     public init(
         bar: BarSettings = .init(),
         theme: String = "gruvbox-dark",
+        font: FontSettings = .init(),
         layout: Layout = .init(),
         icons: IconSettings = .init(),
         aerospace: AeroSpaceSettings = .init(),
@@ -34,6 +37,7 @@ public struct GizmoConfig: Sendable, Equatable, Decodable {
     ) {
         self.bar = bar
         self.theme = theme
+        self.font = font
         self.layout = layout
         self.icons = icons
         self.aerospace = aerospace
@@ -47,7 +51,7 @@ public struct GizmoConfig: Sendable, Equatable, Decodable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case bar, theme, layout, icons, aerospace, logo, clock, media, spotify, lyrics, plugins
+        case bar, theme, font, layout, icons, aerospace, logo, clock, media, spotify, lyrics, plugins
         case launchAtLogin = "launch_at_login"
     }
 
@@ -56,6 +60,7 @@ public struct GizmoConfig: Sendable, Equatable, Decodable {
         let d = GizmoConfig()
         bar = try c.decodeIfPresent(BarSettings.self, forKey: .bar) ?? d.bar
         theme = try c.decodeIfPresent(String.self, forKey: .theme) ?? d.theme
+        font = try c.decodeIfPresent(FontSettings.self, forKey: .font) ?? d.font
         layout = try c.decodeIfPresent(Layout.self, forKey: .layout) ?? d.layout
         icons = try c.decodeIfPresent(IconSettings.self, forKey: .icons) ?? d.icons
         aerospace = try c.decodeIfPresent(AeroSpaceSettings.self, forKey: .aerospace) ?? d.aerospace
@@ -76,6 +81,17 @@ public struct GizmoConfig: Sendable, Equatable, Decodable {
     public static func load(from url: URL = GizmoPaths.configFile) throws -> GizmoConfig {
         guard FileManager.default.fileExists(atPath: url.path) else { return GizmoConfig() }
         return try parse(String(contentsOf: url, encoding: .utf8))
+    }
+}
+
+/// `[font]`: the bar's font family and size. Unset keys keep the theme's.
+public struct FontSettings: Sendable, Equatable, Decodable {
+    public var family: String?
+    public var size: Double?
+
+    public init(family: String? = nil, size: Double? = nil) {
+        self.family = family
+        self.size = size
     }
 }
 
@@ -136,7 +152,7 @@ public struct Layout: Sendable, Equatable, Decodable {
     /// Every widget id in the layout.
     public var all: [String] { left + center + right }
 
-    public init(left: [String] = ["logo", "workspaces"], center: [String] = ["front_app"], right: [String] = ["now_playing", "network", "system", "battery", "brightness", "volume", "theme", "input", "clock", "status-pet", "uptime-globe"]) {
+    public init(left: [String] = ["logo", "workspaces"], center: [String] = ["front_app"], right: [String] = ["now_playing", "network", "system", "battery", "brightness", "volume", "settings", "input", "clock", "status-pet", "uptime-globe"]) {
         self.left = left
         self.center = center
         self.right = right

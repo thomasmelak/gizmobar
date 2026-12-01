@@ -22,6 +22,19 @@ import Testing
         #expect(c.bar.height == 40)
     }
 
+    @Test func fontOverridesTheTheme() throws {
+        let c = try GizmoConfig.parse("[font]\nfamily = \"Menlo\"\nsize = 14")
+        #expect(c.font == FontSettings(family: "Menlo", size: 14))
+        let t = Theme.gizmo.with(font: c.font)
+        #expect(t.font == "Menlo")
+        #expect(t.fontSize == 14)
+        // Unset keys keep the theme's.
+        let kept = Theme.gizmo.with(font: FontSettings())
+        #expect(kept.font == Theme.gizmo.font)
+        #expect(kept.fontSize == Theme.gizmo.fontSize)
+        #expect(try GizmoConfig.parse("").font == FontSettings())
+    }
+
     @Test func parsesExample() throws {
         let c = try GizmoConfig.parse("""
         theme = "gizmo"

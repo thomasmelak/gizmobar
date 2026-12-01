@@ -170,7 +170,7 @@ enum WidgetRegistry {
         case "battery": BatteryWidget()
         case "brightness": BrightnessWidget()
         case "volume": VolumeWidget()
-        case "theme": ThemeWidget()
+        case "settings", "theme": SettingsWidget()
         case "now_playing": NowPlayingWidget()
         case "globe": GlobeWidget()
         case "input": InputSourceWidget()
