@@ -1,31 +1,32 @@
+import AppKit
+import SceneKit
 import SwiftUI
 import GizmoCore
 
-/// A battery lying on its side, drawn in perspective, filling with liquid
-/// to the charge level. The charge sets the liquid's colour (red when low,
-/// through amber and yellow, to green when full); the charging power sets
-/// how fast its surface waves and the inflow streaks move.
-struct ChargeTank: View {
+/// A 3D battery: a rounded glass shell with a metal cap, holding a volume of
+/// liquid filled to the charge. The liquid's end and surface wave, and
+/// bubbles rise through it; the charging power sets how fast both move, the
+/// charge sets its colour (red when low to green when full). In the popover
+/// it can be dragged to turn it.
+struct ChargeTank: NSViewRepresentable {
     /// 0...1.
     let level: Double
     /// Power going into the battery, W. 0 when not charging.
     let watts: Double
-    /// Bar size: thinner outline, fewer streaks, no glow.
+    /// Bar size: fewer frames, no bubbles, no dragging.
     var compact = false
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: compact ? 1.0 / 30 : 1.0 / 60, paused: false)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate * (reduceMotion ? 0.2 : 1)
-            Canvas { g, size in
-                draw(g, size, t: t)
-            }
-        }
-        .accessibilityLabel("Battery \(Int((level * 100).rounded())) percent, charging at \(Int(watts.rounded())) watts")
+    func makeNSView(context: Context) -> ChargeTankView {
+        let v = ChargeTankView(compact: compact)
+        v.update(level: level, watts: watts)
+        return v
     }
 
-    // MARK: Colour and speed
+    func updateNSView(_ v: ChargeTankView, context: Context) {
+        v.update(level: level, watts: watts)
+    }
+
+    // MARK: Colour
 
     /// Charge (0...1) to colour.
     static let stops: [(Double, SIMD3<Double>)] = [
@@ -48,147 +49,221 @@ struct ChargeTank: View {
         return Color(red: v(c.x), green: v(c.y), blue: v(c.z), opacity: alpha)
     }
 
+    static func nsColor(_ c: SIMD3<Double>, _ alpha: Double = 1) -> NSColor {
+        func v(_ x: Double) -> CGFloat { CGFloat(min(max(x, 0), 255) / 255) }
+        return NSColor(srgbRed: v(c.x), green: v(c.y), blue: v(c.z), alpha: CGFloat(alpha))
+    }
+
     static func speed(_ w: Double) -> Double { w <= 0 ? 0.15 : 0.5 + w.squareRoot() / 3.2 }
+}
 
-    /// Surface offset along 0...1.
-    static func wave(_ x: Double, _ t: Double, _ amp: Double) -> Double {
-        amp * (sin(x * 7 + t * 2.1) * 0.6 + sin(x * 13 - t * 3.3) * 0.3 + sin(x * 3 + t * 1.2) * 0.4)
+@MainActor
+final class ChargeTankView: SCNView {
+    // Inside of the shell, scene units.
+    static let innerWidth: CGFloat = 1.86
+    static let innerSize: CGFloat = 0.74
+
+    private let compact: Bool
+    private let battery = SCNNode()
+    private let liquid = SCNNode()
+    private let bubbles = SCNParticleSystem()
+    private var level: Double = -1
+    private var watts: Double = -1
+    /// Yaw (x) and pitch (y), radians.
+    private var turn = CGPoint(x: -0.45, y: 0.32)
+    private var dragFrom: CGPoint?
+
+    init(compact: Bool) {
+        self.compact = compact
+        super.init(frame: .zero, options: nil)
+        backgroundColor = .clear
+        antialiasingMode = .multisampling4X
+        preferredFramesPerSecond = compact ? 30 : 60
+        rendersContinuously = true
+        scene = makeScene()
+        applyTurn()
     }
 
-    // MARK: Drawing
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-    private func draw(_ g: GraphicsContext, _ size: CGSize, t: Double) {
-        let c = Self.rgb(level: level)
-        let w = size.width, h = size.height
-        // Front face F, pushed back by `d` (up and to the right) for depth.
-        let dx = compact ? max(2.5, h * 0.14) : min(w, h) * 0.13
-        let d = CGSize(width: dx, height: -dx * 0.6)
-        let nub = compact ? max(2, w * 0.07) : w * 0.035
-        let x0 = compact ? 0.5 : w * 0.05
-        let x1 = w - dx - nub - (compact ? 0.5 : w * 0.05)
-        let yT = compact ? -d.height + 0.5 : h * 0.3
-        let yB = compact ? h - 0.5 : h * 0.84
-        let front = CGRect(x: x0, y: yT, width: x1 - x0, height: yB - yT)
-        let radius = compact ? 1.5 : 5
-        let p = min(max(level, 0), 1)
-        let s = Self.speed(watts) * t
-        let amp = (compact ? 0.5 : 3.5) * (0.4 + min(watts, 140) / 90)
-        let fillX = x0 + (x1 - x0) * p
-        let lw = compact ? 0.7 : 1.1
-        let line = Color.white.opacity(compact ? 0.6 : 0.45)
+    // MARK: Scene
 
-        func quad(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ e: CGPoint) -> Path {
-            var q = Path()
-            q.move(to: a); q.addLine(to: b); q.addLine(to: c); q.addLine(to: e); q.closeSubpath()
-            return q
+    private func makeScene() -> SCNScene {
+        let scene = SCNScene()
+
+        let camera = SCNCamera()
+        camera.fieldOfView = 24
+        camera.zNear = 0.1
+        let cameraNode = SCNNode()
+        cameraNode.camera = camera
+        // The pill keeps a margin above and below the battery.
+        cameraNode.position = SCNVector3(0, 0, compact ? 7.2 : 5.6)
+        scene.rootNode.addChildNode(cameraNode)
+
+        let key = SCNNode()
+        key.light = SCNLight()
+        key.light?.type = .directional
+        key.light?.intensity = 900
+        key.eulerAngles = SCNVector3(-0.7, 0.5, 0)
+        scene.rootNode.addChildNode(key)
+        let fill = SCNNode()
+        fill.light = SCNLight()
+        fill.light?.type = .ambient
+        fill.light?.intensity = 400
+        scene.rootNode.addChildNode(fill)
+
+        // Glass shell: one rounded box, so every edge meets.
+        let shell = SCNBox(width: Self.innerWidth + 0.14, height: Self.innerSize + 0.14, length: Self.innerSize + 0.14, chamferRadius: 0.16)
+        shell.chamferSegmentCount = 8
+        let glass = SCNMaterial()
+        glass.lightingModel = .physicallyBased
+        glass.diffuse.contents = NSColor(white: 1, alpha: 0.08)
+        glass.metalness.contents = 0.0
+        glass.roughness.contents = 0.05
+        glass.transparencyMode = .dualLayer
+        glass.writesToDepthBuffer = false
+        glass.blendMode = .alpha
+        shell.materials = [glass]
+        let shellNode = SCNNode(geometry: shell)
+        shellNode.renderingOrder = 10
+        battery.addChildNode(shellNode)
+
+        // Rim light on the glass edges, so the outline reads on dark glass.
+        let rim = SCNBox(width: shell.width + 0.01, height: shell.height + 0.01, length: shell.length + 0.01, chamferRadius: 0.165)
+        rim.chamferSegmentCount = 8
+        let rimMaterial = SCNMaterial()
+        rimMaterial.lightingModel = .constant
+        rimMaterial.shaderModifiers = [.fragment: """
+            float f = 1.0 - abs(dot(normalize(_surface.normal), normalize(_surface.view)));
+            _output.color = float4(1.0, 1.0, 1.0, 1.0) * pow(f, 3.0) * 0.55;
+            """]
+        rimMaterial.blendMode = .add
+        rimMaterial.writesToDepthBuffer = false
+        rim.materials = [rimMaterial]
+        let rimNode = SCNNode(geometry: rim)
+        rimNode.renderingOrder = 11
+        battery.addChildNode(rimNode)
+
+        // Metal cap on the right end.
+        let cap = SCNCylinder(radius: 0.17, height: 0.14)
+        cap.radialSegmentCount = 32
+        let metal = SCNMaterial()
+        metal.lightingModel = .physicallyBased
+        metal.diffuse.contents = NSColor(white: 0.75, alpha: 1)
+        metal.metalness.contents = 1.0
+        metal.roughness.contents = 0.3
+        cap.materials = [metal]
+        let capNode = SCNNode(geometry: cap)
+        capNode.eulerAngles = SCNVector3(0, 0, CGFloat.pi / 2)
+        capNode.position = SCNVector3(shell.width / 2 + 0.06, 0, 0)
+        battery.addChildNode(capNode)
+
+        liquid.renderingOrder = 1
+        battery.addChildNode(liquid)
+
+        if !compact {
+            bubbles.particleSize = 0.018
+            bubbles.particleSizeVariation = 0.012
+            bubbles.particleVelocity = 0.35
+            bubbles.particleVelocityVariation = 0.12
+            bubbles.emittingDirection = SCNVector3(0, 1, 0)
+            bubbles.spreadingAngle = 6
+            bubbles.isAffectedByGravity = false
+            bubbles.blendMode = .additive
+            bubbles.birthLocation = .volume
+            bubbles.particleLifeSpan = Self.innerSize * 0.85 / 0.35
         }
-        func back(_ pt: CGPoint) -> CGPoint { CGPoint(x: pt.x + d.width, y: pt.y + d.height) }
-        let tl = CGPoint(x: x0, y: yT), tr = CGPoint(x: x1, y: yT), br = CGPoint(x: x1, y: yB)
-        let topFace = quad(tl, back(tl), back(tr), tr)
-        let sideFace = quad(tr, back(tr), back(br), br)
-        let frontFace = Path(roundedRect: front, cornerRadius: radius)
+        scene.rootNode.addChildNode(battery)
+        return scene
+    }
 
-        // Empty glass: faint faces, the side darker.
-        g.fill(topFace, with: .color(.white.opacity(0.06)))
-        g.fill(sideFace, with: .color(.white.opacity(0.03)))
-        g.fill(frontFace, with: .color(.white.opacity(0.03)))
+    /// The liquid's end and top wave in the vertex stage.
+    private static let wave = """
+        #pragma arguments
+        float amp;
+        float speed;
+        float halfW;
+        #pragma body
+        float3 p = _geometry.position.xyz;
+        float t = scn_frame.time * speed;
+        float endZone = smoothstep(halfW - 0.2, halfW, p.x);
+        float w = sin(p.y * 7.0 + t * 2.1) * 0.6 + sin(p.z * 9.0 - t * 3.3) * 0.3 + sin(p.y * 3.0 + p.z * 4.0 + t * 1.2) * 0.4;
+        _geometry.position.x += endZone * amp * w;
+        float topZone = smoothstep(0.25, 0.37, p.y);
+        _geometry.position.y += topZone * amp * 0.3 * sin(p.x * 6.0 - t * 2.0 + p.z * 5.0);
+        """
 
-        // Liquid, clipped to the inside of the battery.
-        var inside = g
-        var hull = frontFace
-        hull.addPath(topFace)
-        inside.clip(to: hull)
+    // MARK: State
 
-        if p > 0.005 {
-            let edge = min(fillX, x1)
-            // Wave along the liquid's leading edge, front and back.
-            func edgeX(_ y: Double) -> Double { min(edge + Self.wave(y, s, amp), x1) }
-            var face = Path()
-            face.move(to: tl)
-            for i in 0...30 {
-                let y = Double(i) / 30
-                face.addLine(to: CGPoint(x: edgeX(y), y: yT + (yB - yT) * y))
-            }
-            face.addLine(to: CGPoint(x: x0, y: yB))
-            face.closeSubpath()
-            inside.fill(face, with: .linearGradient(
-                Gradient(colors: [Self.color(c, 1.15, 0.95), Self.color(c, 0.95, 0.95), Self.color(c, 0.5, 0.95)]),
-                startPoint: CGPoint(x: 0, y: yT), endPoint: CGPoint(x: 0, y: yB)))
-            // The end of the liquid seen through the empty glass.
-            if edge < x1 - 0.5 {
-                let a = CGPoint(x: edgeX(0), y: yT), b = CGPoint(x: edgeX(1), y: yB)
-                inside.fill(quad(a, back(a), back(b), b), with: .color(Self.color(c, 0.7, 0.35)))
-            }
-            // Liquid surface on top.
-            let topEdge = CGPoint(x: edgeX(0), y: yT)
-            inside.fill(quad(tl, back(tl), back(topEdge), topEdge), with: .linearGradient(
-                Gradient(colors: [Self.color(c, 1.45, 0.85), Self.color(c, 1.2, 0.6)]),
-                startPoint: tl, endPoint: back(tl)))
-            // Full: the side shows the liquid too.
-            if p > 0.995 { g.fill(sideFace, with: .color(Self.color(c, 0.6, 0.9))) }
-        }
+    func update(level: Double, watts: Double) {
+        let l = min(max(level, 0.02), 1)
+        let levelChanged = abs(l - self.level) > 0.001
+        if levelChanged { buildLiquid(l) }
+        if levelChanged || abs(watts - self.watts) > 0.5 { tune(watts, l) }
+        self.level = l
+        self.watts = watts
+    }
 
-        // Charge flowing in: streaks inside the empty part, from the cap end
-        // toward the liquid, on the front and the top only.
-        if watts > 0, p < 0.995 {
-            let n = compact ? 3 : 8
-            let lead = max(x1 - fillX, 1)
-            for i in 0..<n {
-                let ph = (s * 0.35 + Double(i) * 0.618).truncatingRemainder(dividingBy: 1)
-                let lane = Double(i) / Double(max(n - 1, 1))
-                // Lanes on the top face (depth) and down the front face.
-                let onTop = i % 3 == 0 && !compact
-                let x = x1 - ph * lead
-                let base = onTop
-                    ? CGPoint(x: x + d.width * (0.3 + 0.4 * lane), y: yT + d.height * (0.3 + 0.4 * lane))
-                    : CGPoint(x: x, y: yT + (yB - yT) * (0.15 + 0.7 * lane))
-                var streak = Path()
-                streak.move(to: base)
-                streak.addLine(to: CGPoint(x: base.x + (compact ? 2.5 : w * 0.03), y: base.y))
-                let fade = min(ph * 4, 1) * (1 - ph)
-                inside.stroke(streak, with: .color(Self.color(c, 1.4, fade * 0.9)), lineWidth: compact ? 0.7 : 1.6)
-            }
-        }
-
-        // Glass sheen across the upper front.
-        let sheen = CGRect(x: x0 + radius, y: yT + (yB - yT) * 0.1, width: x1 - x0 - 2 * radius, height: (yB - yT) * 0.12)
-        g.fill(Path(roundedRect: sheen, cornerRadius: sheen.height / 2),
-               with: .linearGradient(Gradient(colors: [.white.opacity(compact ? 0.12 : 0.18), .white.opacity(0)]),
-                                     startPoint: CGPoint(x: sheen.minX, y: 0), endPoint: CGPoint(x: sheen.maxX, y: 0)))
-
-        // Outline: front, top and side edges.
-        g.stroke(frontFace, with: .color(line), lineWidth: lw)
-        var edges = Path()
-        edges.move(to: CGPoint(x: x0 + radius * 0.6, y: yT))
-        edges.addLine(to: back(CGPoint(x: x0 + radius * 0.6, y: yT)))
-        edges.addLine(to: back(tr))
-        edges.addLine(to: back(br))
-        edges.addLine(to: br)
-        edges.move(to: tr)
-        edges.addLine(to: back(tr))
-        g.stroke(edges, with: .color(line), lineWidth: lw)
-
-        // Cap: a small block on the side face's centre.
-        let mid = CGPoint(x: x1 + d.width / 2, y: (yT + yB) / 2 + d.height / 2)
-        let capH = (yB - yT) * 0.4
-        let capFront = CGRect(x: mid.x, y: mid.y - capH / 2, width: nub, height: capH)
-        let capDepth = CGSize(width: d.width * 0.35, height: d.height * 0.35)
-        let ctl = CGPoint(x: capFront.minX, y: capFront.minY), ctr = CGPoint(x: capFront.maxX, y: capFront.minY)
-        let cbr = CGPoint(x: capFront.maxX, y: capFront.maxY)
-        func capBack(_ pt: CGPoint) -> CGPoint { CGPoint(x: pt.x + capDepth.width, y: pt.y + capDepth.height) }
-        g.fill(quad(ctl, capBack(ctl), capBack(ctr), ctr), with: .color(Color(white: 0.78)))
-        g.fill(quad(ctr, capBack(ctr), capBack(cbr), cbr), with: .color(Color(white: 0.42)))
-        g.fill(Path(capFront), with: .color(Color(white: 0.6)))
-
-        // Glow around the liquid's edge, stronger with more power.
-        if !compact, watts > 0, p > 0.005 {
-            let r = (yB - yT) * 1.1
-            let cy = (yT + yB) / 2
-            var glow = g
-            glow.blendMode = .plusLighter
-            glow.fill(Path(ellipseIn: CGRect(x: fillX - r, y: cy - r, width: 2 * r, height: 2 * r)),
-                      with: .radialGradient(Gradient(colors: [Self.color(c, 1, min(0.3, 0.06 + watts / 500)), Self.color(c, 1, 0)]),
-                                            center: CGPoint(x: fillX, y: cy), startRadius: 0, endRadius: r))
+    private func buildLiquid(_ l: Double) {
+        let width = max(Self.innerWidth * CGFloat(l), 0.06)
+        let box = SCNBox(width: width, height: Self.innerSize, length: Self.innerSize, chamferRadius: min(0.12, width / 2))
+        box.widthSegmentCount = 40
+        box.heightSegmentCount = 8
+        box.lengthSegmentCount = 8
+        box.chamferSegmentCount = 6
+        let m = SCNMaterial()
+        m.lightingModel = .physicallyBased
+        m.roughness.contents = 0.15
+        m.metalness.contents = 0.0
+        m.transparency = 0.92
+        m.shaderModifiers = [.geometry: Self.wave]
+        m.setValue(Float(width / 2), forKey: "halfW")
+        box.materials = [m]
+        liquid.geometry = box
+        liquid.position = SCNVector3(-Self.innerWidth / 2 + width / 2, 0, 0)
+        if !compact {
+            bubbles.emitterShape = SCNBox(width: width * 0.9, height: 0.05, length: Self.innerSize * 0.8, chamferRadius: 0)
+            if liquid.particleSystems?.isEmpty ?? true { liquid.addParticleSystem(bubbles) }
         }
     }
+
+    private func tune(_ watts: Double, _ l: Double) {
+        guard let m = liquid.geometry?.firstMaterial else { return }
+        let c = ChargeTank.rgb(level: l)
+        m.diffuse.contents = ChargeTank.nsColor(c)
+        m.emission.contents = ChargeTank.nsColor(c * 0.3)
+        m.setValue(Float(ChargeTank.speed(watts)), forKey: "speed")
+        m.setValue(Float(0.012 + min(watts, 140) / 140 * 0.03), forKey: "amp")
+        if !compact {
+            bubbles.birthRate = watts > 0 ? CGFloat(6 + watts / 2) : 0
+            bubbles.particleColor = ChargeTank.nsColor(c * 0.4 + 150, 0.6)
+        }
+    }
+
+    // MARK: Turning
+
+    private func applyTurn() {
+        battery.eulerAngles = SCNVector3(turn.y, turn.x, 0)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        dragFrom = convert(event.locationInWindow, from: nil)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let from = dragFrom else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        turn.x += (p.x - from.x) * 0.012
+        turn.y = min(max(turn.y - (p.y - from.y) * 0.012, -1.2), 1.2)
+        dragFrom = p
+        applyTurn()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragFrom = nil
+    }
+
+    // The bar pill passes clicks through to the pill's own action.
+    override func hitTest(_ point: NSPoint) -> NSView? { compact ? nil : super.hitTest(point) }
 }
