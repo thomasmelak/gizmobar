@@ -602,6 +602,57 @@ private struct QueueRow: View {
     }
 }
 
+/// The player's volume as a button; click it for a vertical slider that
+/// opens above it and closes when the pointer leaves.
+private struct VolumeButton: View {
+    let volume: Int
+    let app: String
+    let tint: String
+    @Environment(BarStore.self) private var store
+    @State private var open = false
+    @State private var overButton = false
+    @State private var overPanel = false
+
+    var body: some View {
+        let t = store.theme
+        ChromeButton(icon: volume == 0 ? "speaker.slash" : volume < 50 ? "speaker.wave.1" : "speaker.wave.2",
+                     help: "\(app) volume: \(volume)", active: open) {
+            withAnimation(.easeOut(duration: 0.15)) { open.toggle() }
+        }
+        .overlay(alignment: .bottom) {
+            if open {
+                VStack(spacing: 6) {
+                    Text("\(volume)").font(.system(size: 10).monospacedDigit())
+                        .foregroundStyle(Color(hex: t.label).opacity(0.7))
+                    BarSlider(value: Double(volume) / 100, tint: tint, vertical: true) { v in
+                        store.request(BarRequest.mediaVolume(Int((v * 100).rounded())))
+                    }
+                    .frame(height: 110)
+                }
+                .padding(.vertical, 10).padding(.horizontal, 6)
+                .background(Capsule().fill(Color(hex: t.popupBackground).opacity(0.95)))
+                .overlay(Capsule().strokeBorder(Color(hex: t.popupBorder).opacity(0.6), lineWidth: 1))
+                .fixedSize()
+                .onHover { overPanel = $0; closeSoon() }
+                .offset(y: -30)
+                .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
+            }
+        }
+        .zIndex(open ? 10 : 0)
+        .onHover { overButton = $0; closeSoon() }
+    }
+
+    /// Closes a moment after the pointer has left both the button and the
+    /// slider.
+    private func closeSoon() {
+        guard open, !overButton, !overPanel else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(0.8))
+            if !overButton && !overPanel { withAnimation(.easeOut(duration: 0.15)) { open = false } }
+        }
+    }
+}
+
 /// Full screen: Spotify's queue down the right side, the same list as the
 /// popover's Queue tab with bigger rows. Click a track to skip ahead to it.
 private struct FullscreenQueue: View {
@@ -670,21 +721,10 @@ private struct TrackExtras: View {
         let t = store.theme
         let isSpotify = source.id == "com.spotify.client"
         VStack(spacing: 6) {
-            if let volume = source.volume {
-                HStack(spacing: 8) {
-                    Image(systemName: volume == 0 ? "speaker.slash" : "speaker.wave.2")
-                        .font(.system(size: 11)).foregroundStyle(Color(hex: t.icon))
-                        .frame(width: 16)
-                        .help("\(source.name) volume")
-                    BarSlider(value: Double(volume) / 100, tint: tint) { v in
-                        store.request(BarRequest.mediaVolume(Int((v * 100).rounded())))
-                    }
-                    Text("\(volume)").font(.system(size: 10).monospacedDigit())
-                        .foregroundStyle(Color(hex: t.label).opacity(0.6))
-                        .frame(width: 24, alignment: .trailing)
-                }
-            }
             HStack(spacing: 4) {
+                if let volume = source.volume {
+                    VolumeButton(volume: volume, app: source.name, tint: tint)
+                }
                 LyricsToggle()
                 if isSpotify {
                     if let web = track.uri.flatMap(SpotifyLink.web) {
