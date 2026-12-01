@@ -142,6 +142,8 @@ private struct FullscreenView: View {
 /// to hit over a transparent popover or a moving model.
 struct ChromeButton: View {
     let icon: String
+    /// The album art's color, for buttons under Now Playing; else the theme's.
+    var tint: String? = nil
     let help: String
     var size: CGFloat = 22
     var active = false
@@ -153,10 +155,12 @@ struct ChromeButton: View {
         let t = store.theme
         Image(systemName: icon)
             .font(.system(size: size * 0.45, weight: .semibold))
-            .foregroundStyle(Color(hex: active || hovering ? t.accent : t.label))
+            .foregroundStyle(tint.map { Color(hex: $0).opacity(active || hovering ? 1 : 0.8) }
+                ?? Color(hex: active || hovering ? t.accent : t.label))
             .frame(width: size, height: size)
             .background(Circle().fill(Color(hex: t.popupBackground).opacity(hovering ? 0.95 : 0.75)))
-            .overlay(Circle().strokeBorder(Color(hex: t.popupBorder).opacity(0.6), lineWidth: 1))
+            .overlay(Circle().strokeBorder(tint.map { Color(hex: $0).opacity(0.45) } ?? Color(hex: t.popupBorder).opacity(0.6), lineWidth: 1))
+            .animation(.easeInOut(duration: 0.4), value: tint)
             .contentShape(Circle())
             .help(help)
             .barAction(onHover: { hovering = $0 }) { action() }

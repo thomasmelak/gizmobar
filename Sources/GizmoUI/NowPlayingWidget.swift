@@ -618,7 +618,7 @@ private struct VolumeButton: View {
     var body: some View {
         let t = store.theme
         ControlButton(symbol: volume == 0 ? "speaker.slash.fill" : volume < 50 ? "speaker.wave.1.fill" : "speaker.wave.2.fill",
-                      size: 14, color: open ? tint : t.icon) {
+                      size: 14, color: tint, dim: !open) {
             withAnimation(.easeOut(duration: 0.15)) { open.toggle() }
         }
         .help("\(app) volume: \(volume)")
@@ -728,7 +728,7 @@ private struct TrackExtras: View {
                 Spacer(minLength: 0)
                 if isSpotify {
                     if let web = track.uri.flatMap(SpotifyLink.web) {
-                        ChromeButton(icon: copied ? "checkmark" : "link", help: "Copy song link") {
+                        ChromeButton(icon: copied ? "checkmark" : "link", tint: tint, help: "Copy song link") {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(web, forType: .string)
                             copied = true
@@ -736,18 +736,18 @@ private struct TrackExtras: View {
                         }
                     }
                     if !track.artist.isEmpty {
-                        ChromeButton(icon: "person", help: "Find \(track.artist) in Spotify") {
+                        ChromeButton(icon: "person", tint: tint, help: "Find \(track.artist) in Spotify") {
                             open(search: track.artist)
                         }
                     }
                     if !track.album.isEmpty {
-                        ChromeButton(icon: "square.stack", help: "Find the album in Spotify") {
+                        ChromeButton(icon: "square.stack", tint: tint, help: "Find the album in Spotify") {
                             open(search: "\(track.album) \(track.artist)")
                         }
                     }
                 }
                 if isSpotify, let link = clipboardLink {
-                    ChromeButton(icon: "play.square", help: "Play the Spotify link you copied") {
+                    ChromeButton(icon: "play.square", tint: tint, help: "Play the Spotify link you copied") {
                         store.request(BarRequest.spotifyPlay(link))
                         clipboardLink = nil
                     }
@@ -926,6 +926,9 @@ private struct ArtCarousel: View {
     /// Clip to the frame (the popover, where the column is tight). Full
     /// screen leaves room instead, so the covers and their glow show whole.
     var clip = true
+    /// Show the previous and next covers beside the art. The popover keeps
+    /// to the one cover (swiping still skips); full screen shows them.
+    var neighbors = false
     @Environment(BarStore.self) private var store
     @State private var drag: CGFloat = 0
     /// Set while a swipe waits for the player to change tracks.
@@ -941,8 +944,10 @@ private struct ArtCarousel: View {
         let x = swiped ?? drag
         let progress = min(abs(x) / side, 1)
         ZStack {
-            neighbor(source.previous?.first, symbol: "backward.fill", at: -1, x: x)
-            neighbor(source.upNext?.first, symbol: "forward.fill", at: 1, x: x)
+            if neighbors {
+                neighbor(source.previous?.first, symbol: "backward.fill", at: -1, x: x)
+                neighbor(source.upNext?.first, symbol: "forward.fill", at: 1, x: x)
+            }
             ArtView(path: track.artworkPath, key: track.key, tint: tint, size: size, fallback: fallbackPath) {
                 store.request(BarRequest.mediaToggle)
             }
@@ -983,8 +988,7 @@ private struct ArtCarousel: View {
     /// own art is still loading: after a swipe (or skip) the player reports
     /// the new track before its artwork, and the card already has it.
     private var fallbackPath: String? {
-        let cards = (source.upNext ?? []) + (source.previous ?? [])
-        return cards.first { $0.title == track.title && $0.artworkPath != nil }?.artworkPath
+        track.standInArt ?? NowPlayingStage.cardArt(source, track)
     }
 
     private func commit(to x: CGFloat, _ request: String) {
@@ -1149,26 +1153,25 @@ private struct Controls: View {
     @Environment(BarStore.self) private var store
 
     var body: some View {
-        let t = store.theme
         // Seven evenly spaced slots across the full width: lyrics at the left
         // edge, volume at the right, play/pause in the middle.
         HStack(spacing: 0) {
             LyricsToggle(tint: tint)
             Spacer(minLength: 0)
             if let shuffle = source.shuffle {
-                ControlButton(symbol: "shuffle", size: 13, color: shuffle ? tint : t.icon) { store.request(BarRequest.mediaShuffle) }
+                ControlButton(symbol: "shuffle", size: 13, color: tint, dim: !shuffle) { store.request(BarRequest.mediaShuffle) }
             } else { Color.clear.frame(width: 24, height: 28) }
             Spacer(minLength: 0)
-            ControlButton(symbol: "backward.end.fill", size: 16, color: t.label) { store.request(BarRequest.mediaPrevious) }
+            ControlButton(symbol: "backward.end.fill", size: 16, color: tint) { store.request(BarRequest.mediaPrevious) }
             Spacer(minLength: 0)
             ControlButton(symbol: source.isPlaying ? "pause.circle.fill" : "play.circle.fill", size: 34, color: tint) {
                 store.request(BarRequest.mediaToggle)
             }
             Spacer(minLength: 0)
-            ControlButton(symbol: "forward.end.fill", size: 16, color: t.label) { store.request(BarRequest.mediaNext) }
+            ControlButton(symbol: "forward.end.fill", size: 16, color: tint) { store.request(BarRequest.mediaNext) }
             Spacer(minLength: 0)
             if let r = source.repeatMode {
-                ControlButton(symbol: r == .one ? "repeat.1" : "repeat", size: 13, color: r == .off ? t.icon : tint) {
+                ControlButton(symbol: r == .one ? "repeat.1" : "repeat", size: 13, color: tint, dim: r == .off) {
                     store.request(BarRequest.mediaRepeat)
                 }
             } else { Color.clear.frame(width: 24, height: 28) }
@@ -1183,14 +1186,17 @@ private struct Controls: View {
 private struct ControlButton: View {
     let symbol: String
     let size: CGFloat
+    /// The art's color, dimmed while the button's setting is off.
     let color: String
+    var dim = false
     let action: @MainActor () -> Void
     @State private var hovering = false
 
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: size))
-            .foregroundStyle(Color(hex: color))
+            .foregroundStyle(Color(hex: color).opacity(dim && !hovering ? 0.5 : 1))
+            .animation(.easeInOut(duration: 0.4), value: color)
             .scaleEffect(hovering ? 1.12 : 1)
             .animation(.easeOut(duration: 0.12), value: hovering)
             .frame(width: max(24, size + 6), height: max(28, size + 6))
@@ -1220,7 +1226,7 @@ private struct LyricsToggle: View {
     @AppStorage(LyricsToggle.key) private var show = true
 
     var body: some View {
-        ControlButton(symbol: "music.mic", size: 14, color: show ? tint : store.theme.icon) {
+        ControlButton(symbol: "music.mic", size: 14, color: tint, dim: !show) {
             withAnimation(.easeInOut(duration: 0.3)) { show.toggle() }
         }
         .help(show ? "Hide lyrics" : "Show lyrics")
@@ -1330,7 +1336,7 @@ struct NowPlayingStage: View {
     /// A neighbor card's art for `track` while its own is loading.
     static func cardArt(_ source: MediaSource, _ track: MediaTrack) -> String? {
         let cards = (source.upNext ?? []) + (source.previous ?? [])
-        return cards.first { $0.title == track.title && $0.artworkPath != nil }?.artworkPath
+        return track.standInArt ?? cards.first { $0.title == track.title && $0.artworkPath != nil }?.artworkPath
     }
 
     @ViewBuilder
@@ -1401,7 +1407,7 @@ struct NowPlayingStage: View {
         if hasCarousel(source) {
             // Not clipped: the covers and their glow show whole. The frame
             // is wide enough that the neighbors don't run into the text.
-            ArtCarousel(source: source, track: track, tint: tint, size: size, spread: 0.8, clip: false)
+            ArtCarousel(source: source, track: track, tint: tint, size: size, spread: 0.8, clip: false, neighbors: true)
                 .frame(width: size * Self.carouselWidth)
         } else {
             ArtView(path: track.artworkPath, key: track.key, tint: tint, size: size) {

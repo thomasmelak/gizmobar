@@ -342,7 +342,7 @@ public actor SpotifyProvider: Provider {
             cards.append(TrackCard(title: title, artist: artist, artworkPath: file?.path,
                                    artColor: i < 3 ? file.flatMap { MediaProvider.colors(of: $0).first } : nil, uri: uri))
         }
-        await media?.setUpNext(Self.spotifyApp, Array(cards.prefix(3)))
+        await media?.setUpNext(Self.spotifyApp, cards)
         if status.queue != cards {
             status.queue = cards
             await publish()

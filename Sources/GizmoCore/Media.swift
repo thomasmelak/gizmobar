@@ -76,6 +76,9 @@ public struct MediaTrack: Sendable, Equatable, Codable {
     public var artGradient: [String]?
     /// The player's ID for the track (a Spotify URI), when it has one.
     public var uri: String?
+    /// A queue or history card's smaller art for this track, shown blurred
+    /// until `artworkPath` loads.
+    public var standInArt: String?
 
     public init(title: String, artist: String = "", album: String = "", duration: Double? = nil,
                 elapsed: Double? = nil, elapsedAt: Date? = nil, artworkPath: String? = nil, artColor: String? = nil, artGradient: [String]? = nil) {
