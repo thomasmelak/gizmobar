@@ -22,12 +22,12 @@ struct NowPlayingWidget: View {
                 Pill(focused: showing, hovered: hovering) {
                     HStack(spacing: 2) {
                         HStack(spacing: 2) {
-                            MediaButton(symbol: "backward.fill", size: 10) { store.request(BarRequest.mediaPrevious) }
+                            MediaButton(symbol: "backward.end.fill", size: 10) { store.request(BarRequest.mediaPrevious) }
                             MediaButton(symbol: source.isPlaying ? "pause.fill" : "play.fill", size: 13,
                                         onRightClick: { store.request(BarRequest.mediaNext) }) {
                                 store.request(BarRequest.mediaToggle)
                             }
-                            MediaButton(symbol: "forward.fill", size: 10) { store.request(BarRequest.mediaNext) }
+                            MediaButton(symbol: "forward.end.fill", size: 10) { store.request(BarRequest.mediaNext) }
                         }
                         .frame(width: Self.controlsWidth)
                         label(track.line, key: track.key, source: source.id, playing: source.isPlaying, tint: tint)
@@ -1148,26 +1148,26 @@ private struct Controls: View {
         let t = store.theme
         // Lyrics and shuffle on the left, repeat and volume on the right,
         // balancing the transport in the middle.
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             LyricsToggle(tint: tint)
             if let shuffle = source.shuffle {
                 ControlButton(symbol: "shuffle", size: 13, color: shuffle ? tint : t.icon) { store.request(BarRequest.mediaShuffle) }
-            } else { Spacer().frame(width: 28) }
-            Spacer()
+            } else { Spacer().frame(width: 24) }
+            Spacer(minLength: 4)
             ControlButton(symbol: "backward.end.fill", size: 16, color: t.label) { store.request(BarRequest.mediaPrevious) }
             ControlButton(symbol: source.isPlaying ? "pause.circle.fill" : "play.circle.fill", size: 34, color: tint) {
                 store.request(BarRequest.mediaToggle)
             }
             ControlButton(symbol: "forward.end.fill", size: 16, color: t.label) { store.request(BarRequest.mediaNext) }
-            Spacer()
+            Spacer(minLength: 4)
             if let r = source.repeatMode {
                 ControlButton(symbol: r == .one ? "repeat.1" : "repeat", size: 13, color: r == .off ? t.icon : tint) {
                     store.request(BarRequest.mediaRepeat)
                 }
-            } else { Spacer().frame(width: 28) }
+            } else { Spacer().frame(width: 24) }
             if let volume = source.volume {
                 VolumeButton(volume: volume, app: source.name, tint: tint)
-            } else { Spacer().frame(width: 28) }
+            } else { Spacer().frame(width: 24) }
         }
     }
 }
@@ -1185,7 +1185,7 @@ private struct ControlButton: View {
             .foregroundStyle(Color(hex: color))
             .scaleEffect(hovering ? 1.12 : 1)
             .animation(.easeOut(duration: 0.12), value: hovering)
-            .frame(width: max(28, size + 6), height: max(28, size + 6))
+            .frame(width: max(24, size + 6), height: max(28, size + 6))
             .contentTransition(.symbolEffect(.replace))
             .barAction(onHover: { hovering = $0 }, action)
     }
@@ -1432,61 +1432,37 @@ struct NowPlayingStage: View {
 
     private func stage(_ source: MediaSource, _ track: MediaTrack, _ tint: String, _ area: CGSize) -> some View {
         let lyricSize = max(min(area.height / 32, 24), 14)
-        if !showLyrics {
-            return AnyView(stageWide(source, track, tint, area, textSize: lyricSize))
-        }
         // Content stacks above the visualizer rather than over it; the art
         // shrinks so lyrics, scrubber, controls and extras always fit.
         let vizHeight = area.height * 0.25
         let fixed = lyricSize * 5.2 + lyricSize * 2.6 + 190
         let art = max(min(area.height - vizHeight - fixed - 40, area.width * 0.4, area.height * 0.4), 64)
         let column = min(max(art * 1.6, 360), area.width * 0.8)
+        // Where the content's top sits with lyrics shown (it's centered then);
+        // without lyrics it stays there so only what's below moves up.
+        let artBlock = art + (hasCarousel(source) ? 20 * art / ArtCarousel.defaultSize : 0)
+        let top = max(16, (area.height - vizHeight - artBlock - fixed - 60) / 2)
         return AnyView(VStack(spacing: 0) {
             VStack(spacing: 12) {
                 artwork(source, track, tint, size: art)
                 trackText(track, tint, size: lyricSize, centered: true)
-                lyrics(source, track, tint, fontSize: lyricSize, height: lyricSize * 5.2, centered: true)
-                    .frame(width: column)
+                // Lyrics off: the same layout, with the controls moved up
+                // into the lyrics' place and the art where it was.
+                if showLyrics {
+                    lyrics(source, track, tint, fontSize: lyricSize, height: lyricSize * 5.2, centered: true)
+                        .frame(width: column)
+                }
                 Scrubber(source: source, tint: tint).frame(width: min(column, 420))
                 Controls(source: source, tint: tint).frame(width: min(column, 320))
                 TrackExtras(source: source, track: track, tint: tint).frame(width: min(column, 320))
             }
-            .frame(width: area.width, height: max(area.height - vizHeight, 0))
+            .padding(.top, showLyrics ? 0 : top)
+            .frame(width: area.width, height: max(area.height - vizHeight, 0), alignment: showLyrics ? .center : .top)
             AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], placement: placement,
                             opacity: 0.6)
                 .frame(width: area.width, height: vizHeight)
         }
         .frame(width: area.width, height: area.height))
-    }
-
-    /// Stage layout with lyrics hidden: art and controls sit side by side in the
-    /// top band, and the visualizer gets the rest of the window below them, so
-    /// nothing is drawn over the terrain.
-    private func stageWide(_ source: MediaSource, _ track: MediaTrack, _ tint: String, _ area: CGSize,
-                           textSize: CGFloat) -> some View {
-        let pad = max(min(area.width, area.height) * 0.05, 20)
-        let band = max(min(area.height * 0.4, 300), 200)
-        let art = max(min(band - pad, area.width * 0.3), 90)
-        let artWidth = hasCarousel(source) ? art * Self.carouselWidth : art
-        let column = min(max(area.width - artWidth - pad * 3, 240), 420)
-        return VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: pad) {
-                artwork(source, track, tint, size: art)
-                VStack(alignment: .leading, spacing: 10) {
-                    trackText(track, tint, size: textSize, centered: false)
-                    Scrubber(source: source, tint: tint)
-                    Controls(source: source, tint: tint).frame(maxWidth: 320)
-                    TrackExtras(source: source, track: track, tint: tint).frame(maxWidth: 320)
-                }
-                .frame(width: column, alignment: .leading)
-            }
-            .padding(.horizontal, pad)
-            .frame(width: area.width, height: band)
-            AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], placement: placement,
-                            opacity: 0.8)
-                .frame(width: area.width, height: max(area.height - band, 0))
-        }
-        .frame(width: area.width, height: area.height)
     }
 
     private func compact(_ source: MediaSource, _ track: MediaTrack, _ tint: String, _ area: CGSize) -> some View {
