@@ -70,16 +70,20 @@ final class ChargeTankView: SCNView {
     private var level: Double = -1
     private var watts: Double = -1
     /// Yaw (x) and pitch (y), radians.
-    private var turn = CGPoint(x: -0.45, y: 0.32)
+    private var turn: CGPoint
     private var dragFrom: CGPoint?
 
     init(compact: Bool) {
         self.compact = compact
+        // Flatter in the bar, so it reads as a battery at 24 points tall.
+        turn = compact ? CGPoint(x: -0.3, y: 0.18) : CGPoint(x: -0.45, y: 0.32)
         super.init(frame: .zero, options: nil)
         backgroundColor = .clear
         antialiasingMode = .multisampling4X
         preferredFramesPerSecond = compact ? 30 : 60
         rendersContinuously = true
+        // The bar's clicks belong to the pill: no gesture handling here.
+        if compact { gestureRecognizers = [] }
         scene = makeScene()
         applyTurn()
     }
@@ -97,8 +101,9 @@ final class ChargeTankView: SCNView {
         camera.zNear = 0.1
         let cameraNode = SCNNode()
         cameraNode.camera = camera
-        // The pill keeps a margin above and below the battery.
-        cameraNode.position = SCNVector3(0, 0, compact ? 7.2 : 5.6)
+        // Close enough that the battery fills the pill, with a few points
+        // left above and below it.
+        cameraNode.position = SCNVector3(0, 0, compact ? 3.9 : 5.6)
         scene.rootNode.addChildNode(cameraNode)
 
         let key = SCNNode()
@@ -113,40 +118,40 @@ final class ChargeTankView: SCNView {
         fill.light?.intensity = 400
         scene.rootNode.addChildNode(fill)
 
-        // Glass shell: one rounded box, so every edge meets.
+        // Glass shell: one rounded box, so every edge meets. Clear in the
+        // middle and bright towards the edges, so it reads on any background.
         let shell = SCNBox(width: Self.innerWidth + 0.14, height: Self.innerSize + 0.14, length: Self.innerSize + 0.14, chamferRadius: 0.16)
         shell.chamferSegmentCount = 8
         let glass = SCNMaterial()
-        glass.lightingModel = .physicallyBased
-        glass.diffuse.contents = NSColor(white: 1, alpha: 0.08)
-        glass.metalness.contents = 0.0
-        glass.roughness.contents = 0.05
-        glass.transparencyMode = .dualLayer
-        glass.writesToDepthBuffer = false
+        glass.lightingModel = .constant
+        glass.isDoubleSided = true
+        glass.shaderModifiers = [.fragment: """
+            float f = 1.0 - abs(dot(normalize(_surface.normal), normalize(_surface.view)));
+            float a = clamp(0.10 + 0.75 * pow(f, 2.2), 0.0, 0.85);
+            _output.color = float4(a, a, a, a);
+            """]
         glass.blendMode = .alpha
+        glass.writesToDepthBuffer = false
         shell.materials = [glass]
         let shellNode = SCNNode(geometry: shell)
         shellNode.renderingOrder = 10
         battery.addChildNode(shellNode)
 
-        // Rim light on the glass edges, so the outline reads on dark glass.
-        let rim = SCNBox(width: shell.width + 0.01, height: shell.height + 0.01, length: shell.length + 0.01, chamferRadius: 0.165)
-        rim.chamferSegmentCount = 8
-        let rimMaterial = SCNMaterial()
-        rimMaterial.lightingModel = .constant
-        rimMaterial.shaderModifiers = [.fragment: """
-            float f = 1.0 - abs(dot(normalize(_surface.normal), normalize(_surface.view)));
-            _output.color = float4(1.0, 1.0, 1.0, 1.0) * pow(f, 3.0) * 0.55;
-            """]
-        rimMaterial.blendMode = .add
-        rimMaterial.writesToDepthBuffer = false
-        rim.materials = [rimMaterial]
-        let rimNode = SCNNode(geometry: rim)
-        rimNode.renderingOrder = 11
-        battery.addChildNode(rimNode)
+        // Outline: a slightly larger box drawn from the back faces, so the
+        // battery's silhouette shows even at bar size.
+        let outline = SCNBox(width: shell.width + 0.05, height: shell.height + 0.05, length: shell.length + 0.05, chamferRadius: 0.185)
+        outline.chamferSegmentCount = 8
+        let line = SCNMaterial()
+        line.lightingModel = .constant
+        line.diffuse.contents = NSColor(white: 0.92, alpha: 1)
+        line.cullMode = .front
+        outline.materials = [line]
+        let outlineNode = SCNNode(geometry: outline)
+        outlineNode.renderingOrder = 0
+        battery.addChildNode(outlineNode)
 
         // Metal cap on the right end.
-        let cap = SCNCylinder(radius: 0.17, height: 0.14)
+        let cap = SCNCylinder(radius: 0.17, height: 0.16)
         cap.radialSegmentCount = 32
         let metal = SCNMaterial()
         metal.lightingModel = .physicallyBased
@@ -156,7 +161,8 @@ final class ChargeTankView: SCNView {
         cap.materials = [metal]
         let capNode = SCNNode(geometry: cap)
         capNode.eulerAngles = SCNVector3(0, 0, CGFloat.pi / 2)
-        capNode.position = SCNVector3(shell.width / 2 + 0.06, 0, 0)
+        // Sunk a little into the shell's end, so the two meet.
+        capNode.position = SCNVector3(shell.width / 2 + 0.05, 0, 0)
         battery.addChildNode(capNode)
 
         liquid.renderingOrder = 1
