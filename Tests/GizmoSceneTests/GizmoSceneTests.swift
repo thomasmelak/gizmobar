@@ -293,6 +293,20 @@ struct SceneOptionsTests {
         #expect(bassTop < 550)
     }
 
+    /// Stereo ridges: the left channel draws the left half only, the right
+    /// channel the right half.
+    @Test @MainActor func stereoRidgeKeepsChannelsOnTheirSides() {
+        let ridge = VisualizerRenderer.stereo(left: [Float](repeating: 1, count: 16), right: [Float](repeating: 0, count: 16), points: 64)
+        #expect(ridge[..<32].contains { $0 > 0.5 })
+        #expect(ridge[32...].allSatisfy { $0 == 0 })
+    }
+
+    /// A stereo analyzer keeps a bar set per channel, left first.
+    @Test func stereoAnalyzerHoldsBothChannels() {
+        let cava = CavaAnalyzer(settings: .init(bars: 16, stereo: true))
+        #expect(cava.bars.count == 32)
+    }
+
     @Test @MainActor func colorStopsFromOneToThreeColors() {
         #expect(VisualizerRenderer.stops([]).count == 3)
         let one = VisualizerRenderer.stops(["#ff0000"])

@@ -83,9 +83,12 @@ public final class VisualizerView: MTKView, MTKViewDelegate {
 
     required init(coder: NSCoder) { fatalError() }
 
-    /// Full screen runs longer FFTs so its many bands each get their own bins.
+    /// Full screen runs longer FFTs so its many bands each get their own
+    /// bins. Ridges are stereo: the left channel on the left, the right on
+    /// the right.
     static func analyzer(_ c: VisualizerConfig) -> CavaAnalyzer {
-        CavaAnalyzer(settings: .init(bars: c.bars, fftScale: c.placement == .fullscreen ? 2 : 1))
+        CavaAnalyzer(settings: .init(bars: c.bars, fftScale: c.placement == .fullscreen ? 2 : 1,
+                                     stereo: c.style == .ridgeline))
     }
 
     /// Frame rate per placement. Full screen asks for 120 so ProMotion
@@ -111,7 +114,9 @@ public final class VisualizerView: MTKView, MTKViewDelegate {
     /// Updates from SwiftUI; cheap when nothing changed.
     public func apply(_ c: VisualizerConfig, force: Bool = false) {
         guard force || c != config else { return }
-        if c.bars != config.bars || c.source != config.source || c.placement != config.placement { analyzer = Self.analyzer(c) }
+        if c.bars != config.bars || c.source != config.source || c.placement != config.placement || c.style != config.style {
+            analyzer = Self.analyzer(c)
+        }
         if c.style != config.style || c.placement != config.placement { renderer?.reset() }
         if c.placement != config.placement { sampleCount = Self.samples(c.placement) }
         config = c
@@ -344,7 +349,10 @@ final class VisualizerRenderer {
         // Push a new ridge at a steady rate; the newest (at the back) follows
         // the live bars in between.
         rowClock += dt
-        let ridge = Self.mirrored(Monstercat.apply(bars), points: p)
+        let n = config.bars
+        let ridge = bars.count == n * 2
+            ? Self.stereo(left: Monstercat.apply(Array(bars[..<n])), right: Monstercat.apply(Array(bars[n...])), points: p)
+            : Self.mirrored(Monstercat.apply(bars), points: p)
         let interval = travel / Double(rows)
         // Faster than the frame rate: push several rows per frame, eased from
         // the last ridge to this one so they don't repeat.
@@ -410,10 +418,19 @@ final class VisualizerRenderer {
 
     /// Bass in the middle, treble at both edges, tapering to nothing.
     static func mirrored(_ bars: [Float], points: Int) -> [Float] {
-        let n = bars.count
-        guard n > 0, points > 1 else { return [Float](repeating: 0, count: points) }
+        stereo(left: bars, right: bars, points: points)
+    }
+
+    /// The left channel from the middle out to the left edge, the right
+    /// channel out to the right edge: bass in the middle, treble at the
+    /// edges, tapering to nothing.
+    static func stereo(left: [Float], right: [Float], points: Int) -> [Float] {
+        guard !left.isEmpty, !right.isEmpty, points > 1 else { return [Float](repeating: 0, count: points) }
         return (0..<points).map { i in
-            let u = abs(Float(i) / Float(points - 1) * 2 - 1)
+            let x = Float(i) / Float(points - 1) * 2 - 1
+            let bars = x < 0 ? left : right
+            let n = bars.count
+            let u = abs(x)
             let f = u * Float(n - 1)
             let a = Int(f), t = f - Float(a)
             // Catmull-Rom through the neighbouring bars: a smooth curve

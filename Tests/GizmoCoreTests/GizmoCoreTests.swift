@@ -792,6 +792,25 @@ struct AutoHideTests {
 }
 
 @Suite struct AudioFrameHubTests {
+    @Test func keepsLeftRightAndTheirMix() {
+        let hub = AudioFrameHub()
+        hub.write(source: "a", left: [1, 1, 1, 1], right: [0, 0, 0, 0], sampleRate: 48_000)
+        var l = [Float](repeating: 9, count: 4), r = l, m = l
+        hub.read(source: "a", channel: .left, into: &l)
+        hub.read(source: "a", channel: .right, into: &r)
+        hub.read(source: "a", into: &m)
+        #expect(l == [1, 1, 1, 1] && r == [0, 0, 0, 0] && m == [0.5, 0.5, 0.5, 0.5])
+    }
+
+    @Test func monoWritesFillBothChannels() {
+        let hub = AudioFrameHub()
+        hub.write(source: "a", samples: [0.25, 0.5], sampleRate: 48_000)
+        var l = [Float](repeating: 0, count: 2), r = l
+        hub.read(source: "a", channel: .left, into: &l)
+        hub.read(source: "a", channel: .right, into: &r)
+        #expect(l == [0.25, 0.5] && r == [0.25, 0.5])
+    }
+
     @Test func faintAudioIsHeardButNotAudible() {
         let hub = AudioFrameHub()
         hub.write(source: "a", samples: [Float](repeating: 5e-4, count: 256), sampleRate: 48_000)

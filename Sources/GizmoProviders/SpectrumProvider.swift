@@ -10,7 +10,7 @@ import GizmoCore
 /// their own levels. Helper processes (a browser's audio service, Zoom's
 /// call host) count as their app. Lists apps playing now and heard in the
 /// last 10 minutes on `audio.sources`. Each app's audio goes to
-/// `AudioFrameHub` as mono samples and never onto the bus; the visualizer
+/// `AudioFrameHub` (mono plus left and right) and never onto the bus; the visualizer
 /// does its own analysis. Runs only while the bar shows now playing.
 public actor SpectrumProvider: Provider {
     public nonisolated let id = "spectrum"
@@ -341,18 +341,21 @@ final class AudioTap: @unchecked Sendable {
     }
 }
 
-/// Mixes the tap's buffers down to mono and writes them to
-/// `AudioFrameHub`. Used only on the tap's IO queue.
+/// Splits the tap's buffers into left and right (the tap is a stereo
+/// mixdown) and writes them to `AudioFrameHub`, which keeps their mono mix
+/// too. Used only on the tap's IO queue.
 final class MonoMixer: @unchecked Sendable {
     private let source: String
-    private var mono: [Float] = []
+    private var left: [Float] = []
+    private var right: [Float] = []
     private var sampleRate: Double = 48_000
     private var channels = 2
     private var interleaved = true
 
     init(source: String) {
         self.source = source
-        mono.reserveCapacity(4096)
+        left.reserveCapacity(4096)
+        right.reserveCapacity(4096)
     }
 
     func configure(sampleRate: Double, channels: Int, interleaved: Bool) {
@@ -364,19 +367,31 @@ final class MonoMixer: @unchecked Sendable {
     func consume(_ buffers: UnsafeMutableAudioBufferListPointer) {
         guard let first = buffers.first, let data = first.mData else { return }
         let floats = data.assumingMemoryBound(to: Float.self)
-        mono.removeAll(keepingCapacity: true)
+        left.removeAll(keepingCapacity: true)
+        right.removeAll(keepingCapacity: true)
         if interleaved {
             let frames = Int(first.mDataByteSize) / MemoryLayout<Float>.size / channels
+            let r = min(1, channels - 1)
             for f in 0..<frames {
-                var sum: Float = 0
-                for c in 0..<channels { sum += floats[f * channels + c] }
-                mono.append(sum / Float(channels))
+                left.append(floats[f * channels])
+                right.append(floats[f * channels + r])
             }
         } else {
             let frames = Int(first.mDataByteSize) / MemoryLayout<Float>.size
-            mono.append(contentsOf: UnsafeBufferPointer(start: floats, count: frames))
+            left.append(contentsOf: UnsafeBufferPointer(start: floats, count: frames))
+            if buffers.count > 1, let second = buffers[1].mData {
+                let n = min(frames, Int(buffers[1].mDataByteSize) / MemoryLayout<Float>.size)
+                right.append(contentsOf: UnsafeBufferPointer(start: second.assumingMemoryBound(to: Float.self), count: n))
+                if n < frames { left.removeLast(frames - n) }
+            } else {
+                right.append(contentsOf: left)
+            }
         }
-        mono.withUnsafeBufferPointer { AudioFrameHub.shared.write(source: source, samples: $0, sampleRate: sampleRate) }
+        left.withUnsafeBufferPointer { l in
+            right.withUnsafeBufferPointer { r in
+                AudioFrameHub.shared.write(source: source, left: l, right: r, sampleRate: sampleRate)
+            }
+        }
     }
 }
 #endif
