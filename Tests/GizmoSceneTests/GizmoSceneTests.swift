@@ -249,7 +249,8 @@ struct SceneOptionsTests {
     /// Every ridge, at full height, lands inside the view with a margin, so
     /// nothing is cut off at the pill's or popover's edge.
     @Test @MainActor func ridgesStayInsideTheView() {
-        for (placement, aspect) in [(VisualizerPlacement.bar, Float(156) / 22), (.popup, Float(260) / 88), (.popup, Float(260) / 110)] {
+        for (placement, aspect) in [(VisualizerPlacement.bar, Float(156) / 22), (.popup, Float(260) / 88), (.popup, Float(260) / 110),
+                                   (.fullscreen, Float(1600) / 260), (.fullscreen, Float(900) / 900)] {
             let r = VisualizerRenderer.Ridge.for(placement)
             let mvp = VisualizerRenderer.fitted(r, aspect: aspect, margin: [0.04, 0.04])
             for row in [0, r.rows - 1] {
@@ -268,6 +269,15 @@ struct SceneOptionsTests {
         let ridge = VisualizerRenderer.mirrored([Float](repeating: 1, count: 24), points: 64)
         #expect(ridge.first == 0 && ridge.last == 0)
         #expect(ridge[31] > 0.9 && ridge.allSatisfy { $0 >= 0 && $0 <= 1 })
+    }
+
+    /// Many points between few bars still make a curve that stays in range
+    /// and passes through the bars, not flat steps.
+    @Test @MainActor func mirroredRidgeIsSmoothWithManyPoints() {
+        let ridge = VisualizerRenderer.mirrored([1, 0, 1, 0, 1, 0], points: 256)
+        #expect(ridge.allSatisfy { $0 >= 0 && $0 <= 1 })
+        let steps = zip(ridge, ridge.dropFirst()).map { abs($1 - $0) }
+        #expect(steps.max()! < 0.1)
     }
 
     @Test @MainActor func colorStopsFromOneToThreeColors() {
@@ -320,6 +330,11 @@ import Metal
     @Test func popupDrawsFlatLinesWhenSilent() throws {
         let n = try litPixels(.popup, size: (540, 338), bars: 0)
         #expect(n > 540 * 4)
+    }
+
+    @Test func fullscreenDrawsAtScreenSize() throws {
+        let n = try litPixels(.fullscreen, size: (1600, 400), bars: 0.6)
+        #expect(n > 1600 * 400 / 50)
     }
 
     @Test func barDraws() throws {
