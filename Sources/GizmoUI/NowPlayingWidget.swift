@@ -721,7 +721,9 @@ private struct TrackExtras: View {
     var body: some View {
         let isSpotify = source.id == "com.spotify.client"
         VStack(spacing: 6) {
-            HStack(spacing: 4) {
+            // Centered under the controls.
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
                 if isSpotify {
                     if let web = track.uri.flatMap(SpotifyLink.web) {
                         ChromeButton(icon: copied ? "checkmark" : "link", help: "Copy song link") {
@@ -742,13 +744,13 @@ private struct TrackExtras: View {
                         }
                     }
                 }
-                Spacer(minLength: 4)
                 if isSpotify, let link = clipboardLink {
                     ChromeButton(icon: "play.square", help: "Play the Spotify link you copied") {
                         store.request(BarRequest.spotifyPlay(link))
                         clipboardLink = nil
                     }
                 }
+                Spacer(minLength: 0)
             }
             .onAppear { if isSpotify { readClipboard() } }
             .onChange(of: track.key) { if isSpotify { readClipboard() } }
@@ -1146,28 +1148,32 @@ private struct Controls: View {
 
     var body: some View {
         let t = store.theme
-        // Lyrics and shuffle on the left, repeat and volume on the right,
-        // balancing the transport in the middle.
+        // Seven evenly spaced slots across the full width: lyrics at the left
+        // edge, volume at the right, play/pause in the middle.
         HStack(spacing: 0) {
             LyricsToggle(tint: tint)
+            Spacer(minLength: 0)
             if let shuffle = source.shuffle {
                 ControlButton(symbol: "shuffle", size: 13, color: shuffle ? tint : t.icon) { store.request(BarRequest.mediaShuffle) }
-            } else { Spacer().frame(width: 24) }
-            Spacer(minLength: 4)
+            } else { Color.clear.frame(width: 24, height: 28) }
+            Spacer(minLength: 0)
             ControlButton(symbol: "backward.end.fill", size: 16, color: t.label) { store.request(BarRequest.mediaPrevious) }
+            Spacer(minLength: 0)
             ControlButton(symbol: source.isPlaying ? "pause.circle.fill" : "play.circle.fill", size: 34, color: tint) {
                 store.request(BarRequest.mediaToggle)
             }
+            Spacer(minLength: 0)
             ControlButton(symbol: "forward.end.fill", size: 16, color: t.label) { store.request(BarRequest.mediaNext) }
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
             if let r = source.repeatMode {
                 ControlButton(symbol: r == .one ? "repeat.1" : "repeat", size: 13, color: r == .off ? t.icon : tint) {
                     store.request(BarRequest.mediaRepeat)
                 }
-            } else { Spacer().frame(width: 24) }
+            } else { Color.clear.frame(width: 24, height: 28) }
+            Spacer(minLength: 0)
             if let volume = source.volume {
                 VolumeButton(volume: volume, app: source.name, tint: tint)
-            } else { Spacer().frame(width: 24) }
+            } else { Color.clear.frame(width: 24, height: 28) }
         }
     }
 }
@@ -1450,8 +1456,8 @@ struct NowPlayingStage: View {
                         .frame(width: column)
                 }
                 Scrubber(source: source, tint: tint).frame(width: min(column, 420))
-                Controls(source: source, tint: tint).frame(width: min(column, 320))
-                TrackExtras(source: source, track: track, tint: tint).frame(width: min(column, 320))
+                Controls(source: source, tint: tint).frame(width: min(column, 420))
+                TrackExtras(source: source, track: track, tint: tint).frame(width: min(column, 420))
             }
             .frame(width: area.width, height: max(area.height - vizHeight, 0))
             AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], placement: placement,
