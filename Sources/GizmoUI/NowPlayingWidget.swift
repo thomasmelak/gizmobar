@@ -883,6 +883,9 @@ private struct ArtCarousel: View {
     var size: CGFloat = ArtCarousel.defaultSize
     /// How far a neighbor sits from the center, as a share of `size`.
     var spread: CGFloat = 0.66
+    /// Clip to the frame (the popover, where the column is tight). Full
+    /// screen leaves room instead, so the covers and their glow show whole.
+    var clip = true
     @Environment(BarStore.self) private var store
     @State private var drag: CGFloat = 0
     /// Set while a swipe waits for the player to change tracks.
@@ -910,7 +913,7 @@ private struct ArtCarousel: View {
         }
         .frame(height: size + 20 * scale)
         .frame(maxWidth: .infinity)
-        .clipped()
+        .modifier(ClipIf(on: clip))
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 8)
@@ -984,6 +987,14 @@ private struct ArtCarousel: View {
         .rotation3DEffect(.degrees(Double(slot) * -35 * (1 - progress)), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
         .offset(x: slot * side + x)
         .opacity(card == nil ? Double(progress) : 0.55 + 0.45 * progress)
+    }
+}
+
+/// Clips to the frame only when `on`.
+private struct ClipIf: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.clipped() } else { content }
     }
 }
 
@@ -1299,7 +1310,7 @@ struct NowPlayingStage: View {
     }
 
     /// The carousel's width as a multiple of the art's side.
-    static let carouselWidth: CGFloat = 1.6
+    static let carouselWidth: CGFloat = 2.3
 
     private func hasCarousel(_ source: MediaSource) -> Bool {
         if let next = source.upNext, !next.isEmpty { return true }
@@ -1311,9 +1322,9 @@ struct NowPlayingStage: View {
     @ViewBuilder
     private func artwork(_ source: MediaSource, _ track: MediaTrack, _ tint: String, size: CGFloat) -> some View {
         if hasCarousel(source) {
-            // Wider than the art, with the neighbors set further out, so a
-            // good part of each one shows on either side.
-            ArtCarousel(source: source, track: track, tint: tint, size: size, spread: 0.8)
+            // Not clipped: the covers and their glow show whole. The frame
+            // is wide enough that the neighbors don't run into the text.
+            ArtCarousel(source: source, track: track, tint: tint, size: size, spread: 0.8, clip: false)
                 .frame(width: size * Self.carouselWidth)
         } else {
             ArtView(path: track.artworkPath, key: track.key, tint: tint, size: size) {
@@ -1327,7 +1338,7 @@ struct NowPlayingStage: View {
         let carousel = hasCarousel(source)
         // The carousel is wider than the art; keep the column about as wide
         // as before by shrinking the art a little.
-        let art = min(area.height * 0.55, area.width * (carousel ? 0.25 : 0.32))
+        let art = min(area.height * 0.55, area.width * (carousel ? 0.2 : 0.32))
         let lyricSize = max(min(area.height / 30, 26), 15)
         return HStack(alignment: .center, spacing: pad) {
             VStack(alignment: .leading, spacing: 14) {
