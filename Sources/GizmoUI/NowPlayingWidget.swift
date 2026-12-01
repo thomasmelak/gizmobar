@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import GizmoCore
+import GizmoScene
 
 /// Previous, play/pause and next, then the track over a dimmed visualizer, in
 /// one pill (hidden when nothing is loaded). Click the track for the Now
