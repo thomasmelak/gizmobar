@@ -881,6 +881,8 @@ private struct ArtCarousel: View {
     /// The current art's side; the popover's is `defaultSize`, full screen
     /// passes its own and everything else scales with it.
     var size: CGFloat = ArtCarousel.defaultSize
+    /// How far a neighbor sits from the center, as a share of `size`.
+    var spread: CGFloat = 0.66
     @Environment(BarStore.self) private var store
     @State private var drag: CGFloat = 0
     /// Set while a swipe waits for the player to change tracks.
@@ -888,7 +890,7 @@ private struct ArtCarousel: View {
 
     static let defaultSize: CGFloat = 200
     /// How far a neighbor sits from the center.
-    private var side: CGFloat { size * 0.66 }
+    private var side: CGFloat { size * spread }
     private var threshold: CGFloat { size * 0.3 }
     private var scale: CGFloat { size / Self.defaultSize }
 
@@ -1286,14 +1288,23 @@ struct NowPlayingStage: View {
         }
     }
 
+    /// The carousel's width as a multiple of the art's side.
+    static let carouselWidth: CGFloat = 1.6
+
+    private func hasCarousel(_ source: MediaSource) -> Bool {
+        if let next = source.upNext, !next.isEmpty { return true }
+        return false
+    }
+
     /// The album art; with the previous and next tracks beside it to swipe
     /// to, as in the popover, when the player shares its queue.
     @ViewBuilder
     private func artwork(_ source: MediaSource, _ track: MediaTrack, _ tint: String, size: CGFloat) -> some View {
-        if let next = source.upNext, !next.isEmpty {
-            // A little wider than the art, so the neighbors peek out.
-            ArtCarousel(source: source, track: track, tint: tint, size: size)
-                .frame(width: size * 1.1)
+        if hasCarousel(source) {
+            // Wider than the art, with the neighbors set further out, so a
+            // good part of each one shows on either side.
+            ArtCarousel(source: source, track: track, tint: tint, size: size, spread: 0.8)
+                .frame(width: size * Self.carouselWidth)
         } else {
             ArtView(path: track.artworkPath, key: track.key, tint: tint, size: size) {
                 store.request(BarRequest.mediaToggle)
@@ -1303,7 +1314,10 @@ struct NowPlayingStage: View {
 
     private func sideBySide(_ source: MediaSource, _ track: MediaTrack, _ tint: String, _ area: CGSize) -> some View {
         let pad = max(min(area.width, area.height) * 0.07, 24)
-        let art = min(area.height * 0.55, area.width * 0.32)
+        let carousel = hasCarousel(source)
+        // The carousel is wider than the art; keep the column about as wide
+        // as before by shrinking the art a little.
+        let art = min(area.height * 0.55, area.width * (carousel ? 0.25 : 0.32))
         let lyricSize = max(min(area.height / 30, 26), 15)
         return HStack(alignment: .center, spacing: pad) {
             VStack(alignment: .leading, spacing: 14) {
@@ -1313,7 +1327,7 @@ struct NowPlayingStage: View {
                 Controls(source: source, tint: tint)
                 TrackExtras(source: source, track: track, tint: tint)
             }
-            .frame(width: art)
+            .frame(width: carousel ? art * Self.carouselWidth : art)
             VStack(alignment: .leading, spacing: pad * 0.5) {
                 if showLyrics {
                     lyrics(source, track, tint, fontSize: lyricSize, height: nil, centered: false)
@@ -1368,7 +1382,8 @@ struct NowPlayingStage: View {
         let pad = max(min(area.width, area.height) * 0.05, 20)
         let band = max(min(area.height * 0.4, 300), 200)
         let art = max(min(band - pad, area.width * 0.3), 90)
-        let column = min(max(area.width - art - pad * 3, 240), 420)
+        let artWidth = hasCarousel(source) ? art * Self.carouselWidth : art
+        let column = min(max(area.width - artWidth - pad * 3, 240), 420)
         return VStack(spacing: 0) {
             HStack(alignment: .center, spacing: pad) {
                 artwork(source, track, tint, size: art)
