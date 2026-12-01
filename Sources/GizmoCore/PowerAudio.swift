@@ -3,6 +3,12 @@ import Foundation
 /// Battery and power state, from AppleSmartBattery plus pmset/powerd.
 public struct BatteryStatus: Sendable, Equatable, Codable {
     public var percent: Int
+    /// `percent` with a decimal (73.4), so charging visibly moves between
+    /// whole percents. nil when the battery's raw capacity isn't readable.
+    public var precisePercent: Double?
+    /// Raw charge and full capacity in mAh, for `precisePercent`.
+    public var rawCapacity: Int?
+    public var rawMaxCapacity: Int?
     /// On the charger.
     public var external: Bool
     public var charging: Bool
@@ -23,12 +29,19 @@ public struct BatteryStatus: Sendable, Equatable, Codable {
     /// pmset disablesleep: stays awake with the lid closed.
     public var noSleep: Bool?
 
-    public init(percent: Int, external: Bool = false, charging: Bool = false, full: Bool = false, lowPower: Bool = false,
+    /// "73.4%" when the decimal is known, else "73%".
+    public var percentLabel: String {
+        precisePercent.map { String(format: "%.1f%%", $0) } ?? "\(percent)%"
+    }
+
+    public init(percent: Int, rawCapacity: Int? = nil, rawMaxCapacity: Int? = nil, external: Bool = false, charging: Bool = false, full: Bool = false, lowPower: Bool = false,
                 minutesToEmpty: Int? = nil, minutesToFull: Int? = nil, rateMilliwatts: Int = 0, loadMilliwatts: Int? = nil,
                 health: Int? = nil, cycles: Int? = nil, temperature: Double? = nil, chargerWatts: Int? = nil,
                 chargeLimit: Int? = nil, noSleep: Bool? = nil)
     {
         self.percent = percent
+        self.rawCapacity = rawCapacity
+        self.rawMaxCapacity = rawMaxCapacity
         self.external = external
         self.charging = charging
         self.full = full
@@ -216,5 +229,32 @@ public enum DDC {
         let max = UInt16(r[6]) << 8 | UInt16(r[7])
         let current = UInt16(r[8]) << 8 | UInt16(r[9])
         return (current, max)
+    }
+}
+
+/// Tenths of a percent between macOS's whole-percent steps. macOS's
+/// percent isn't raw mAh / full mAh, so the tenths count the mAh gained
+/// (or lost) since the whole percent last changed, at full / 100 per percent,
+/// and stay within that percent.
+public struct PercentTenths: Sendable {
+    private var base: (percent: Int, raw: Int)?
+
+    public init() {}
+
+    public mutating func update(_ s: BatteryStatus) -> Double? {
+        guard let raw = s.rawCapacity, let full = s.rawMaxCapacity, full > 0 else { return nil }
+        if s.full || s.percent >= 100 {
+            base = nil
+            return Double(s.percent)
+        }
+        guard let b = base, b.percent == s.percent else {
+            base = (s.percent, raw)
+            // Just stepped: the bottom of the percent charging, the top discharging.
+            return Double(s.percent) + (s.charging || s.rateMilliwatts >= 0 ? 0 : 0.9)
+        }
+        let moved = Double(raw - b.raw) / (Double(full) / 100)
+        let charging = s.charging || s.rateMilliwatts > 0
+        let tenth = charging ? min(max(moved, 0), 0.9) : min(max(0.9 + moved, 0), 0.9)
+        return Double(s.percent) + (tenth * 10).rounded(.down) / 10
     }
 }

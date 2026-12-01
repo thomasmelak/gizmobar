@@ -1003,3 +1003,31 @@ struct InputSourceTests {
         #expect(lines.allSatisfy { $0.time == nil })
     }
 }
+
+@Suite struct PercentTenthsTests {
+    func status(_ p: Int, raw: Int, charging: Bool = true) -> BatteryStatus {
+        BatteryStatus(percent: p, rawCapacity: raw, rawMaxCapacity: 5000, external: charging, charging: charging,
+                      rateMilliwatts: charging ? 30_000 : -8_000)
+    }
+
+    @Test func countsTenthsWhileCharging() {
+        var t = PercentTenths()
+        #expect(t.update(status(62, raw: 3000)) == 62.0)
+        #expect(t.update(status(62, raw: 3020)) == 62.4) // 50 mAh per percent
+        #expect(t.update(status(62, raw: 3100)) == 62.9) // stays inside 62
+        #expect(t.update(status(63, raw: 3101)) == 63.0) // macOS stepped
+    }
+
+    @Test func countsDownWhileDischarging() {
+        var t = PercentTenths()
+        #expect(t.update(status(40, raw: 2000, charging: false)) == 40.9)
+        #expect(t.update(status(40, raw: 1980, charging: false)) == 40.5)
+    }
+
+    @Test func noRawCapacityMeansNoDecimal() {
+        var t = PercentTenths()
+        let s = BatteryStatus(percent: 50)
+        #expect(t.update(s) == nil)
+        #expect(s.percentLabel == "50%")
+    }
+}

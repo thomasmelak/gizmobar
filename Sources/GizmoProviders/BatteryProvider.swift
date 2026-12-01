@@ -16,6 +16,11 @@ public actor BatteryProvider: Provider {
     private var fallbackTask: Task<Void, Never>?
     private var details = Details()
     private var healthReadAt: Date?
+    /// Raw mAh when macOS's whole percent last changed, to count tenths
+    /// from: macOS's percent isn't raw mAh / max, so tenths are counted
+    /// from that point instead of computed from scratch.
+    private var tenths = PercentTenths()
+    private var chargingTask: Task<Void, Never>?
 
     private struct Details {
         var health: Int?
@@ -56,6 +61,7 @@ public actor BatteryProvider: Provider {
         if let lowPowerToken { NotificationCenter.default.removeObserver(lowPowerToken) }
         detailTask?.cancel()
         fallbackTask?.cancel()
+        chargingTask?.cancel()
     }
 
     /// Popover open: refresh details now and every 5 s until `setDetailed(false)`.
@@ -77,7 +83,24 @@ public actor BatteryProvider: Provider {
         status.health = details.health
         status.chargeLimit = details.chargeLimit
         status.noSleep = details.noSleep
+        status.precisePercent = tenths.update(status)
         await bus?.publish(topic: Topic.battery, payload: JSONValue(encoding: status))
+        watchCharging(status.charging)
+    }
+
+    /// While charging, re-read every few seconds so the tenths move.
+    private func watchCharging(_ charging: Bool) {
+        if charging, chargingTask == nil {
+            chargingTask = Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(4), tolerance: .seconds(1))
+                    await self.publish()
+                }
+            }
+        } else if !charging, let task = chargingTask {
+            task.cancel()
+            chargingTask = nil
+        }
     }
 
     private func refreshDetails() async {
@@ -140,6 +163,8 @@ public actor BatteryProvider: Provider {
         let load = (telemetry?["SystemLoad"] as? NSNumber).map { Int(truncatingIfNeeded: $0.int64Value) }
         return BatteryStatus(
             percent: int("CurrentCapacity") ?? 0,
+            rawCapacity: int("AppleRawCurrentCapacity"),
+            rawMaxCapacity: int("AppleRawMaxCapacity"),
             external: bool("ExternalConnected"),
             charging: bool("IsCharging"),
             full: bool("FullyCharged"),

@@ -17,10 +17,10 @@ struct BatteryWidget: View {
                     Image(systemName: b.symbol)
                         .font(.system(size: 15, weight: .light))
                         .foregroundStyle(Color(hex: toneColor(b.tone, t)))
-                    Text("\(b.percent)%")
+                    Text(b.percentLabel)
                         .font(.custom(t.font, size: t.fontSize).monospacedDigit())
                         .foregroundStyle(Color(hex: t.label))
-                        .frame(minWidth: 34, alignment: .leading)
+                        .frame(minWidth: 46, alignment: .leading)
                 }
             }
             .barAction(onHover: { hovering = $0 }) { showing.toggle() }
