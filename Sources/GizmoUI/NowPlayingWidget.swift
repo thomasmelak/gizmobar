@@ -615,10 +615,11 @@ private struct VolumeButton: View {
 
     var body: some View {
         let t = store.theme
-        ChromeButton(icon: volume == 0 ? "speaker.slash" : volume < 50 ? "speaker.wave.1" : "speaker.wave.2",
-                     help: "\(app) volume: \(volume)", active: open) {
+        ControlButton(symbol: volume == 0 ? "speaker.slash.fill" : volume < 50 ? "speaker.wave.1.fill" : "speaker.wave.2.fill",
+                      size: 14, color: open ? tint : t.icon) {
             withAnimation(.easeOut(duration: 0.15)) { open.toggle() }
         }
+        .help("\(app) volume: \(volume)")
         .overlay(alignment: .bottom) {
             if open {
                 VStack(spacing: 6) {
@@ -634,7 +635,7 @@ private struct VolumeButton: View {
                 .overlay(Capsule().strokeBorder(Color(hex: t.popupBorder).opacity(0.6), lineWidth: 1))
                 .fixedSize()
                 .onHover { overPanel = $0; closeSoon() }
-                .offset(y: -30)
+                .offset(y: -34)
                 .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
             }
         }
@@ -718,14 +719,9 @@ private struct TrackExtras: View {
     @State private var clipboardLink: String?
 
     var body: some View {
-        let t = store.theme
         let isSpotify = source.id == "com.spotify.client"
         VStack(spacing: 6) {
             HStack(spacing: 4) {
-                if let volume = source.volume {
-                    VolumeButton(volume: volume, app: source.name, tint: tint)
-                }
-                LyricsToggle()
                 if isSpotify {
                     if let web = track.uri.flatMap(SpotifyLink.web) {
                         ChromeButton(icon: copied ? "checkmark" : "link", help: "Copy song link") {
@@ -1150,21 +1146,27 @@ private struct Controls: View {
 
     var body: some View {
         let t = store.theme
-        HStack {
+        // Lyrics and shuffle on the left, repeat and volume on the right,
+        // balancing the transport in the middle.
+        HStack(spacing: 2) {
+            LyricsToggle(tint: tint)
             if let shuffle = source.shuffle {
                 ControlButton(symbol: "shuffle", size: 13, color: shuffle ? tint : t.icon) { store.request(BarRequest.mediaShuffle) }
             } else { Spacer().frame(width: 28) }
             Spacer()
-            ControlButton(symbol: "backward.fill", size: 16, color: t.label) { store.request(BarRequest.mediaPrevious) }
+            ControlButton(symbol: "backward.end.fill", size: 16, color: t.label) { store.request(BarRequest.mediaPrevious) }
             ControlButton(symbol: source.isPlaying ? "pause.circle.fill" : "play.circle.fill", size: 34, color: tint) {
                 store.request(BarRequest.mediaToggle)
             }
-            ControlButton(symbol: "forward.fill", size: 16, color: t.label) { store.request(BarRequest.mediaNext) }
+            ControlButton(symbol: "forward.end.fill", size: 16, color: t.label) { store.request(BarRequest.mediaNext) }
             Spacer()
             if let r = source.repeatMode {
                 ControlButton(symbol: r == .one ? "repeat.1" : "repeat", size: 13, color: r == .off ? t.icon : tint) {
                     store.request(BarRequest.mediaRepeat)
                 }
+            } else { Spacer().frame(width: 28) }
+            if let volume = source.volume {
+                VolumeButton(volume: volume, app: source.name, tint: tint)
             } else { Spacer().frame(width: 28) }
         }
     }
@@ -1203,16 +1205,17 @@ enum NowPlayingLayout: String, CaseIterable {
 
 /// Shows or hides lyrics everywhere Now Playing appears (popover, window,
 /// full screen). Hidden, the visualizer takes their space.
-struct LyricsToggle: View {
+private struct LyricsToggle: View {
     static let key = "nowPlaying.showLyrics"
-    var size: CGFloat = 22
+    let tint: String
+    @Environment(BarStore.self) private var store
     @AppStorage(LyricsToggle.key) private var show = true
 
     var body: some View {
-        ChromeButton(icon: "music.mic",
-                     help: show ? "Hide lyrics" : "Show lyrics", size: size, active: show) {
+        ControlButton(symbol: "music.mic", size: 14, color: show ? tint : store.theme.icon) {
             withAnimation(.easeInOut(duration: 0.3)) { show.toggle() }
         }
+        .help(show ? "Hide lyrics" : "Show lyrics")
     }
 }
 
