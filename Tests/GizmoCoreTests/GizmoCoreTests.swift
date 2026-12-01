@@ -22,6 +22,19 @@ import Testing
         #expect(c.bar.height == 40)
     }
 
+    @Test func fontOverridesTheTheme() throws {
+        let c = try GizmoConfig.parse("[font]\nfamily = \"Menlo\"\nsize = 14")
+        #expect(c.font == FontSettings(family: "Menlo", size: 14))
+        let t = Theme.gizmo.with(font: c.font)
+        #expect(t.font == "Menlo")
+        #expect(t.fontSize == 14)
+        // Unset keys keep the theme's.
+        let kept = Theme.gizmo.with(font: FontSettings())
+        #expect(kept.font == Theme.gizmo.font)
+        #expect(kept.fontSize == Theme.gizmo.fontSize)
+        #expect(try GizmoConfig.parse("").font == FontSettings())
+    }
+
     @Test func parsesExample() throws {
         let c = try GizmoConfig.parse("""
         theme = "gizmo"
@@ -792,6 +805,25 @@ struct AutoHideTests {
 }
 
 @Suite struct AudioFrameHubTests {
+    @Test func keepsLeftRightAndTheirMix() {
+        let hub = AudioFrameHub()
+        hub.write(source: "a", left: [1, 1, 1, 1], right: [0, 0, 0, 0], sampleRate: 48_000)
+        var l = [Float](repeating: 9, count: 4), r = l, m = l
+        hub.read(source: "a", channel: .left, into: &l)
+        hub.read(source: "a", channel: .right, into: &r)
+        hub.read(source: "a", into: &m)
+        #expect(l == [1, 1, 1, 1] && r == [0, 0, 0, 0] && m == [0.5, 0.5, 0.5, 0.5])
+    }
+
+    @Test func monoWritesFillBothChannels() {
+        let hub = AudioFrameHub()
+        hub.write(source: "a", samples: [0.25, 0.5], sampleRate: 48_000)
+        var l = [Float](repeating: 0, count: 2), r = l
+        hub.read(source: "a", channel: .left, into: &l)
+        hub.read(source: "a", channel: .right, into: &r)
+        #expect(l == [0.25, 0.5] && r == [0.25, 0.5])
+    }
+
     @Test func faintAudioIsHeardButNotAudible() {
         let hub = AudioFrameHub()
         hub.write(source: "a", samples: [Float](repeating: 5e-4, count: 256), sampleRate: 48_000)
@@ -933,5 +965,81 @@ struct InputSourceTests {
         #expect(c.spotify.pins.count == 1)
         #expect(c.spotify.clientID == nil)
         #expect(try GizmoConfig.parse("").spotify.pins.isEmpty)
+    }
+}
+
+@Suite struct TranscriptTests {
+    @Test func webVTTCuesJoinIntoSentences() {
+        let vtt = """
+        WEBVTT
+
+        00:00:01.000 --> 00:00:02.500
+        <v Host>Welcome back to
+
+        00:00:02.500 --> 00:00:04.000
+        the show.
+
+        01:02.250 --> 01:04.000
+        Next question?
+        """
+        let lines = Transcript.parse(vtt, type: "text/vtt")
+        #expect(lines.map(\.text) == ["Welcome back to the show.", "Next question?"])
+        #expect(lines.map(\.time) == [1.0, 62.25])
+    }
+
+    @Test func subRipTimesUseCommas() {
+        let srt = "1\n00:01:05,500 --> 00:01:07,000\nHello there.\n"
+        #expect(Transcript.parse(srt, type: "application/x-subrip") == [LyricLine(time: 65.5, text: "Hello there.")])
+    }
+
+    @Test func podcastJSONSegments() {
+        let json = #"{"version":"1.0","segments":[{"startTime":0.5,"endTime":1,"body":"Hi."},{"startTime":2,"body":"Bye."}]}"#
+        #expect(Transcript.parse(json, type: "application/json").map(\.time) == [0.5, 2])
+    }
+
+    @Test func plainAndHTMLAreUnsynced() {
+        let lines = Transcript.parse("<p>One</p>\n<p>Two &amp; three</p>", type: "text/html")
+        #expect(lines.map(\.text) == ["One", "Two & three"])
+        #expect(lines.allSatisfy { $0.time == nil })
+    }
+}
+
+@Suite struct PercentTenthsTests {
+    func status(_ p: Int, raw: Int, charging: Bool = true) -> BatteryStatus {
+        BatteryStatus(percent: p, rawCapacity: raw, rawMaxCapacity: 5000, external: charging, charging: charging,
+                      rateMilliwatts: charging ? 30_000 : -8_000)
+    }
+
+    @Test func countsTenthsWhileCharging() {
+        var t = PercentTenths()
+        #expect(t.update(status(62, raw: 3000)) == 62.0)
+        #expect(t.update(status(62, raw: 3020)) == 62.4) // 50 mAh per percent
+        #expect(t.update(status(62, raw: 3100)) == 62.9) // stays inside 62
+        #expect(t.update(status(63, raw: 3101)) == 63.0) // macOS stepped
+    }
+
+    @Test func countsCurrentWhenTheRawReadingLags() {
+        var t = PercentTenths()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        func s(_ p: Int) -> BatteryStatus {
+            BatteryStatus(percent: p, rawCapacity: 3000, rawMaxCapacity: 5000, milliamps: 6000, external: true,
+                          charging: true, rateMilliwatts: 70_000)
+        }
+        #expect(t.update(s(62), at: start) == 62.0)
+        // 6 A for 12 s = 20 mAh = 0.4 % of 5000 mAh, though raw hasn't moved.
+        #expect(t.update(s(62), at: start.addingTimeInterval(12)) == 62.4)
+    }
+
+    @Test func countsDownWhileDischarging() {
+        var t = PercentTenths()
+        #expect(t.update(status(40, raw: 2000, charging: false)) == 40.9)
+        #expect(t.update(status(40, raw: 1980, charging: false)) == 40.5)
+    }
+
+    @Test func noRawCapacityMeansNoDecimal() {
+        var t = PercentTenths()
+        let s = BatteryStatus(percent: 50)
+        #expect(t.update(s) == nil)
+        #expect(s.percentLabel == "50%")
     }
 }

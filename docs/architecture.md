@@ -62,3 +62,8 @@ or USDZ model (or a built-in like the globe), an animation clip, a look
 (toon/pbr/unlit) and per-part overrides. RealityKit first; an own Metal
 renderer with GLTFKit2 if RealityKit costs too much at bar size. Draws on
 demand: 0 fps when still, 30 fps while animating, nothing when occluded.
+Built-in 3D uses the same engine: the battery is `models/battery.glb`
+(made by `scripts/make-battery-model.py`) with its level, colour and
+bubbles set through parts and clips. No widget puts its own live 3D view
+in the bar's panel; one there can block clicks for the whole bar (see
+"3D on the bar" in plugins.md).

@@ -85,6 +85,8 @@ struct BarSlider: View {
     var gradient: [String]? = nil
     /// Send only when released (seeking), instead of while dragging (volume).
     var commitOnRelease = false
+    /// Bottom to top instead of left to right.
+    var vertical = false
     let onChange: @MainActor (Double) -> Void
     @Environment(BarStore.self) private var store
     @State private var dragValue: Double?
@@ -98,23 +100,39 @@ struct BarSlider: View {
         let shown = dragValue ?? held ?? value
         let colors = (gradient?.isEmpty == false ? gradient! : [tint]).map { Color(hex: $0) }
         GeometryReader { geo in
-            let w = geo.size.width
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color(hex: t.itemBorder)).frame(height: 6)
-                Capsule().fill(LinearGradient(colors: colors.count > 1 ? colors : colors + colors,
-                                              startPoint: .leading, endPoint: .trailing))
-                    .frame(width: w, height: 6)
-                    .mask(alignment: .leading) { Capsule().frame(width: max(6, w * shown), height: 6) }
-                Circle().fill(Color(hex: t.label)).frame(width: 12, height: 12)
-                    .offset(x: min(max(0, w * shown - 6), w - 12))
+            let w = vertical ? geo.size.height : geo.size.width
+            let fill = LinearGradient(colors: colors.count > 1 ? colors : colors + colors,
+                                      startPoint: vertical ? .bottom : .leading, endPoint: vertical ? .top : .trailing)
+            let at: (CGPoint) -> Double = { p in min(max((vertical ? w - p.y : p.x) / w, 0), 1) }
+            Group {
+                if vertical {
+                    ZStack(alignment: .bottom) {
+                        Capsule().fill(Color(hex: t.itemBorder)).frame(width: 6)
+                        Capsule().fill(fill)
+                            .frame(width: 6, height: w)
+                            .mask(alignment: .bottom) { Capsule().frame(width: 6, height: max(6, w * shown)) }
+                        Circle().fill(Color(hex: t.label)).frame(width: 12, height: 12)
+                            .offset(y: -min(max(0, w * shown - 6), w - 12))
+                    }
+                    .frame(maxWidth: .infinity)
+                } else {
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color(hex: t.itemBorder)).frame(height: 6)
+                        Capsule().fill(fill)
+                            .frame(width: w, height: 6)
+                            .mask(alignment: .leading) { Capsule().frame(width: max(6, w * shown), height: 6) }
+                        Circle().fill(Color(hex: t.label)).frame(width: 12, height: 12)
+                            .offset(x: min(max(0, w * shown - 6), w - 12))
+                    }
+                    .frame(maxHeight: .infinity)
+                }
             }
-            .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
             .overlay(PointerArea(pointer: true, onHover: nil))
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { g in
-                        let v = min(max(g.location.x / w, 0), 1)
+                        let v = at(g.location)
                         dragValue = v
                         if !commitOnRelease, Date().timeIntervalSince(lastSent) > 0.05 {
                             lastSent = Date()
@@ -122,7 +140,7 @@ struct BarSlider: View {
                         }
                     }
                     .onEnded { g in
-                        let v = min(max(g.location.x / w, 0), 1)
+                        let v = at(g.location)
                         onChange(v)
                         hold(v)
                         dragValue = nil
@@ -132,7 +150,7 @@ struct BarSlider: View {
         .onChange(of: value) { _, new in
             if let h = held, abs(new - h) < 0.02 { held = nil }
         }
-        .frame(height: 20)
+        .frame(width: vertical ? 20 : nil, height: vertical ? nil : 20)
     }
 
     /// Keeps `v` on screen until the source reports it, or 2.5 s at most.

@@ -179,3 +179,84 @@ public struct Lyrics: Sendable, Equatable, Codable {
         text.components(separatedBy: .newlines).map { LyricLine(time: nil, text: $0.trimmingCharacters(in: .whitespaces)) }
     }
 }
+
+/// Podcast transcripts as lyric lines: WebVTT, SubRip, Podcasting 2.0
+/// JSON, or plain text/HTML (unsynced). Short caption cues are joined into
+/// sentences so the view reads like lyrics rather than flickering captions.
+public enum Transcript {
+    public static func parse(_ text: String, type: String) -> [LyricLine] {
+        let t = type.lowercased()
+        if t.contains("json") { return merge(json(text)) }
+        if t.contains("vtt") || t.contains("srt") || t.contains("subrip") || text.contains("-->") { return merge(cues(text)) }
+        let plain = t.contains("html") ? stripTags(text) : text
+        return plain.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .map { LyricLine(time: nil, text: $0) }
+    }
+
+    /// WebVTT or SubRip cues: a `start --> end` line, then the cue's text.
+    static func cues(_ text: String) -> [LyricLine] {
+        var out: [LyricLine] = []
+        let blocks = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n\n")
+        for block in blocks {
+            let lines = block.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+            guard let i = lines.firstIndex(where: { $0.contains("-->") }),
+                  let start = seconds(String(lines[i].components(separatedBy: "-->")[0])) else { continue }
+            let body = lines[(i + 1)...].map(stripTags).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            if !body.isEmpty { out.append(LyricLine(time: start, text: body)) }
+        }
+        return out.sorted { ($0.time ?? 0) < ($1.time ?? 0) }
+    }
+
+    /// `{"segments": [{"startTime": 1.2, "body": "..."}]}`.
+    static func json(_ text: String) -> [LyricLine] {
+        guard let data = text.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let segments = root["segments"] as? [[String: Any]] else { return [] }
+        return segments.compactMap { s in
+            guard let body = (s["body"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !body.isEmpty else { return nil }
+            let start = (s["startTime"] as? Double) ?? (s["startTime"] as? String).flatMap(Double.init)
+            return LyricLine(time: start ?? 0, text: body)
+        }
+    }
+
+    /// `hh:mm:ss.mmm`, `mm:ss.mmm` or SubRip's `hh:mm:ss,mmm`.
+    static func seconds(_ s: String) -> Double? {
+        let parts = s.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".").split(separator: ":")
+        guard (2...3).contains(parts.count) else { return nil }
+        var total = 0.0
+        for p in parts {
+            guard let v = Double(p) else { return nil }
+            total = total * 60 + v
+        }
+        return total
+    }
+
+    /// Joins cues until a sentence ends or the line gets long.
+    static func merge(_ lines: [LyricLine]) -> [LyricLine] {
+        var out: [LyricLine] = []
+        var open: LyricLine?
+        for line in lines {
+            if var o = open {
+                o.text += " " + line.text
+                open = o
+            } else {
+                open = line
+            }
+            if let o = open, o.text.count > 90 || o.text.hasSuffix(".") || o.text.hasSuffix("?") || o.text.hasSuffix("!") {
+                out.append(o)
+                open = nil
+            }
+        }
+        if let open { out.append(open) }
+        return out
+    }
+
+    static func stripTags(_ s: String) -> String {
+        s.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+    }
+}

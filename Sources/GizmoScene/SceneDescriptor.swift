@@ -45,11 +45,19 @@ public struct PartOverride: Sendable, Equatable, Codable {
     public var visible: Bool?
     public var color: String?
     public var rotation: [Double]?
+    /// x, y, z scale of the part, e.g. a fill level.
+    public var scale: [Double]?
+    /// x, y, z position of the part in its parent, e.g. a level's edge.
+    public var position: [Double]?
 
-    public init(visible: Bool? = nil, color: String? = nil, rotation: [Double]? = nil) {
+    public init(visible: Bool? = nil, color: String? = nil, rotation: [Double]? = nil, scale: [Double]? = nil,
+                position: [Double]? = nil)
+    {
         self.visible = visible
         self.color = color
         self.rotation = rotation
+        self.scale = scale
+        self.position = position
     }
 }
 

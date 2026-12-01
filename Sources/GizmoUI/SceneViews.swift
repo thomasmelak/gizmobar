@@ -260,8 +260,12 @@ final class ModelSceneHost: NSView {
     private func placeCamera() {
         guard let scene, let options else { return }
         let yaw = (Float(options.yaw) + yawOffset + spinAngle) * .pi / 180
-        let distance = scene.radius / sin(15 * .pi / 180) * 1.05
-        let pos = scene.center + SIMD3(sin(yaw) * distance, scene.radius * 0.25, cos(yaw) * distance)
+        let distance = scene.radius / sin(15 * .pi / 180) * 1.05 / Float(max(options.zoom, 0.2))
+        var pos = scene.center + SIMD3(sin(yaw) * distance, scene.radius * 0.25, cos(yaw) * distance)
+        if let p = options.pitch {
+            let pitch = Float(p) * .pi / 180
+            pos = scene.center + SIMD3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * distance
+        }
         camera.look(at: scene.center, from: pos, relativeTo: nil)
     }
 
@@ -286,7 +290,9 @@ final class ModelSceneHost: NSView {
             func num(_ v: JSONValue) -> Double? { if case .number(let n) = v { return n }; return nil }
             let visible: Bool? = { if case .bool(let b)? = c.payload["visible"] { return b }; return nil }()
             scene?.apply(part: part, PartOverride(visible: visible, color: c.payload["color"]?.string,
-                                                 rotation: c.payload["rotation"]?.array?.compactMap(num)))
+                                                 rotation: c.payload["rotation"]?.array?.compactMap(num),
+                                                 scale: c.payload["scale"]?.array?.compactMap(num),
+                                                 position: c.payload["position"]?.array?.compactMap(num)))
         default: break
         }
         wake()
@@ -331,7 +337,7 @@ final class ModelSceneHost: NSView {
             if scene.usesRealityKitAnimation {
                 moving = moving || duration > 0
             } else if duration > 0 {
-                clipTime += dt
+                clipTime += dt * Float(options.speed)
                 if clipTime >= duration {
                     if let back = onceReturn {
                         onceReturn = nil

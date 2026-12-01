@@ -24,7 +24,12 @@ public actor MediaProvider: Provider {
     /// artwork bytes) of the art last loaded per source.
     private var lastArtKey: [String: String] = [:]
     private var history: [String: TrackHistory] = [:]
+    /// The whole known queue per source; the first three are published as
+    /// `upNext`, the rest only lend their art to a track picked from deep
+    /// in the queue.
     private var upNext: [String: [TrackCard]] = [:]
+    /// Palettes of neighbor cards' art, by file path.
+    private var cardColors: [String: [String]] = [:]
     private let scripts = ScriptRunner()
 
     static let spotify = "com.spotify.client"
@@ -426,17 +431,52 @@ public actor MediaProvider: Provider {
 
     /// Stores a refreshed source, noting the track it replaced in history.
     private func record(_ source: MediaSource) {
+        var source = source
         let id = source.id
+        borrowArt(&source)
         if let old = sources[id]?.track, let new = source.track, old.key != new.key {
             if history[id]?.cards.first?.id == TrackCard(new).id {
                 history[id]?.returned(to: new)
+                // Back a track: the one we left is next again.
+                if var q = upNext[id] {
+                    q.insert(TrackCard(old), at: 0)
+                    upNext[id] = q
+                }
             } else {
+                // Forward, by a skip or a pick from the queue: drop what
+                // was passed over until the player's own queue arrives.
+                if let q = upNext[id], let i = q.firstIndex(where: { $0.title == new.title }) {
+                    upNext[id] = Array(q.dropFirst(i + 1))
+                }
                 var h = history[id] ?? TrackHistory()
                 h.push(old)
                 history[id] = h
             }
         }
         sources[id] = source
+    }
+
+    /// A new track's art takes a moment to load. Until it does, show the
+    /// art of the card that already had it (anywhere in the queue, or
+    /// played before) and take the UI colors from it, so neither the
+    /// placeholder nor the theme's colors flash in between.
+    private func borrowArt(_ source: inout MediaSource) {
+        guard let track = source.track, track.artworkPath == nil else { return }
+        let cards = (upNext[source.id] ?? []) + (history[source.id]?.cards ?? [])
+        guard let path = cards.first(where: { $0.title == track.title && $0.artworkPath != nil })?.artworkPath else { return }
+        source.track?.standInArt = path
+        guard track.artColor == nil else { return }
+        let colors: [String]
+        if let hit = cardColors[path] {
+            colors = hit
+        } else {
+            colors = Self.colors(of: URL(fileURLWithPath: path))
+            if cardColors.count > 32 { cardColors.removeAll() }
+            cardColors[path] = colors
+        }
+        guard let first = colors.first else { return }
+        source.track?.artColor = first
+        source.track?.artGradient = colors.count > 1 ? colors : nil
     }
 
     /// Sets what plays next on a source (from the Spotify queue).
@@ -460,7 +500,7 @@ public actor MediaProvider: Provider {
         let list = sources.values.map { s -> MediaSource in
             var s = s
             s.previous = history[s.id]?.cards
-            s.upNext = upNext[s.id]
+            s.upNext = upNext[s.id].map { Array($0.prefix(3)) }
             return s
         }.sorted { a, b in
             let ia = order.firstIndex(of: a.id) ?? 2, ib = order.firstIndex(of: b.id) ?? 2

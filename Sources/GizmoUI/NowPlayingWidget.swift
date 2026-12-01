@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import GizmoCore
+import GizmoScene
 
 /// Previous, play/pause and next, then the track over a dimmed visualizer, in
 /// one pill (hidden when nothing is loaded). Click the track for the Now
@@ -21,12 +22,12 @@ struct NowPlayingWidget: View {
                 Pill(focused: showing, hovered: hovering) {
                     HStack(spacing: 2) {
                         HStack(spacing: 2) {
-                            MediaButton(symbol: "backward.fill", size: 10) { store.request(BarRequest.mediaPrevious) }
+                            MediaButton(symbol: "backward.end.fill", size: 10) { store.request(BarRequest.mediaPrevious) }
                             MediaButton(symbol: source.isPlaying ? "pause.fill" : "play.fill", size: 13,
                                         onRightClick: { store.request(BarRequest.mediaNext) }) {
                                 store.request(BarRequest.mediaToggle)
                             }
-                            MediaButton(symbol: "forward.fill", size: 10) { store.request(BarRequest.mediaNext) }
+                            MediaButton(symbol: "forward.end.fill", size: 10) { store.request(BarRequest.mediaNext) }
                         }
                         .frame(width: Self.controlsWidth)
                         label(track.line, key: track.key, source: source.id, playing: source.isPlaying, tint: tint)
@@ -276,11 +277,11 @@ private struct MediaPane: View {
                 if let next = source.upNext, !next.isEmpty {
                     ArtCarousel(source: source, track: track, tint: tint)
                 } else {
-                    ArtView(path: track.artworkPath, key: track.key, tint: tint, size: ArtCarousel.size) {
+                    ArtView(path: track.artworkPath, key: track.key, tint: tint, size: ArtCarousel.defaultSize) {
                         store.request(BarRequest.mediaToggle)
                     }
                     .frame(maxWidth: .infinity)
-                    .frame(height: ArtCarousel.size + 20)
+                    .frame(height: ArtCarousel.defaultSize + 20)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track.title).font(.custom(t.font, size: t.fontSize + 2).bold()).lineLimit(2)
@@ -325,6 +326,8 @@ private struct MediaPane: View {
         // Both columns take the taller one's height; the visualizer fills
         // what the right one has left.
         .fixedSize(horizontal: false, vertical: true)
+        .animation(.easeInOut(duration: 0.3), value: showLyrics)
+        .animation(.easeInOut(duration: 0.3), value: tab)
     }
 }
 
@@ -565,6 +568,8 @@ private struct QueueList: View {
 private struct QueueRow: View {
     let card: TrackCard
     let tint: String
+    /// 1 in the popover; full screen draws rows larger.
+    var scale: CGFloat = 1
     let action: @MainActor () -> Void
     @Environment(BarStore.self) private var store
     @State private var hovering = false
@@ -579,19 +584,128 @@ private struct QueueRow: View {
                     Image(systemName: "music.note").foregroundStyle(Color(hex: tint))
                 }
             }
-            .frame(width: 24, height: 24)
-            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .frame(width: 24 * scale, height: 24 * scale)
+            .clipShape(RoundedRectangle(cornerRadius: 4 * scale))
             VStack(alignment: .leading, spacing: 0) {
                 Text(card.title).lineLimit(1).foregroundStyle(Color(hex: hovering ? tint : t.label))
+                    .font(scale == 1 ? nil : .custom(t.font, size: t.fontSize * scale).weight(.medium))
                 if !card.artist.isEmpty {
-                    Text(card.artist).font(.system(size: 10)).lineLimit(1)
+                    Text(card.artist).font(.system(size: 10 * scale)).lineLimit(1)
                         .foregroundStyle(Color(hex: t.label).opacity(0.6))
                 }
             }
             Spacer(minLength: 0)
         }
-        .frame(height: 30)
+        .padding(.horizontal, scale == 1 ? 0 : 8)
+        .frame(height: 30 * scale)
+        .background(RoundedRectangle(cornerRadius: 6 * scale).fill(Color(hex: tint).opacity(scale != 1 && hovering ? 0.14 : 0)))
+        .contentShape(Rectangle())
         .barAction(onHover: { hovering = $0 }, action)
+    }
+}
+
+/// The player's volume as a button; click it for a vertical slider that
+/// opens above it and closes when the pointer leaves.
+private struct VolumeButton: View {
+    let volume: Int
+    let app: String
+    let tint: String
+    @Environment(BarStore.self) private var store
+    @State private var open = false
+    @State private var overButton = false
+    @State private var overPanel = false
+
+    var body: some View {
+        let t = store.theme
+        ControlButton(symbol: volume == 0 ? "speaker.slash.fill" : volume < 50 ? "speaker.wave.1.fill" : "speaker.wave.2.fill",
+                      size: 14, color: tint, dim: !open) {
+            withAnimation(.easeOut(duration: 0.15)) { open.toggle() }
+        }
+        .help("\(app) volume: \(volume)")
+        .overlay(alignment: .bottom) {
+            if open {
+                VStack(spacing: 6) {
+                    Text("\(volume)").font(.system(size: 10).monospacedDigit())
+                        .foregroundStyle(Color(hex: t.label).opacity(0.7))
+                    BarSlider(value: Double(volume) / 100, tint: tint, vertical: true) { v in
+                        store.request(BarRequest.mediaVolume(Int((v * 100).rounded())))
+                    }
+                    .frame(height: 110)
+                }
+                .padding(.vertical, 10).padding(.horizontal, 6)
+                .background(Capsule().fill(Color(hex: t.popupBackground).opacity(0.95)))
+                .overlay(Capsule().strokeBorder(Color(hex: t.popupBorder).opacity(0.6), lineWidth: 1))
+                .fixedSize()
+                .onHover { overPanel = $0; closeSoon() }
+                .offset(y: -34)
+                .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
+            }
+        }
+        .zIndex(open ? 10 : 0)
+        .onHover { overButton = $0; closeSoon() }
+    }
+
+    /// Closes a moment after the pointer has left both the button and the
+    /// slider.
+    private func closeSoon() {
+        guard open, !overButton, !overPanel else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(0.8))
+            if !overButton && !overPanel { withAnimation(.easeOut(duration: 0.15)) { open = false } }
+        }
+    }
+}
+
+/// Full screen: Spotify's queue down the right side, the same list as the
+/// popover's Queue tab with bigger rows. Click a track to skip ahead to it.
+private struct FullscreenQueue: View {
+    let tint: String
+    let width: CGFloat
+    let height: CGFloat
+    @Environment(BarStore.self) private var store
+
+    var body: some View {
+        let t = store.theme
+        let sp = store.snapshot.spotify
+        let scale = min(max(height / 700, 1.2), 1.6)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Up next").font(.custom(t.font, size: t.fontSize + 4).weight(.semibold))
+                Spacer(minLength: 6)
+                if let user = sp.user {
+                    Text(user).font(.system(size: 11)).foregroundStyle(Color(hex: t.label).opacity(0.6)).lineLimit(1)
+                }
+            }
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    if sp.queue.isEmpty {
+                        Text("Nothing queued").foregroundStyle(Color(hex: t.label).opacity(0.6))
+                    }
+                    ForEach(Array(sp.queue.enumerated()), id: \.offset) { i, card in
+                        QueueRow(card: card, tint: tint, scale: scale) { store.request(BarRequest.spotifySkip(to: i)) }
+                    }
+                }
+            }
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.9),
+                                         .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+        }
+        .padding(18)
+        .frame(width: width, height: height, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(hex: t.popupBackground).opacity(0.35)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color(hex: t.popupBorder).opacity(0.35), lineWidth: 1))
+        .onAppear { store.request(BarRequest.spotifyQueue) }
+    }
+}
+
+/// Shows or hides the queue column in full screen Now Playing.
+struct QueueToggle: View {
+    static let key = "nowPlaying.fullscreenQueue"
+    @AppStorage(QueueToggle.key) private var show = true
+
+    var body: some View {
+        ChromeButton(icon: "list.bullet", help: show ? "Hide queue" : "Show queue", size: 26, active: show) {
+            withAnimation(.easeInOut(duration: 0.3)) { show.toggle() }
+        }
     }
 }
 
@@ -607,28 +721,14 @@ private struct TrackExtras: View {
     @State private var clipboardLink: String?
 
     var body: some View {
-        let t = store.theme
         let isSpotify = source.id == "com.spotify.client"
         VStack(spacing: 6) {
-            if let volume = source.volume {
-                HStack(spacing: 8) {
-                    Image(systemName: volume == 0 ? "speaker.slash" : "speaker.wave.2")
-                        .font(.system(size: 11)).foregroundStyle(Color(hex: t.icon))
-                        .frame(width: 16)
-                        .help("\(source.name) volume")
-                    BarSlider(value: Double(volume) / 100, tint: tint) { v in
-                        store.request(BarRequest.mediaVolume(Int((v * 100).rounded())))
-                    }
-                    Text("\(volume)").font(.system(size: 10).monospacedDigit())
-                        .foregroundStyle(Color(hex: t.label).opacity(0.6))
-                        .frame(width: 24, alignment: .trailing)
-                }
-            }
-            HStack(spacing: 4) {
-                LyricsToggle()
+            // Centered under the controls.
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
                 if isSpotify {
                     if let web = track.uri.flatMap(SpotifyLink.web) {
-                        ChromeButton(icon: copied ? "checkmark" : "link", help: "Copy song link") {
+                        ChromeButton(icon: copied ? "checkmark" : "link", tint: tint, help: "Copy song link") {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(web, forType: .string)
                             copied = true
@@ -636,23 +736,23 @@ private struct TrackExtras: View {
                         }
                     }
                     if !track.artist.isEmpty {
-                        ChromeButton(icon: "person", help: "Find \(track.artist) in Spotify") {
+                        ChromeButton(icon: "person", tint: tint, help: "Find \(track.artist) in Spotify") {
                             open(search: track.artist)
                         }
                     }
                     if !track.album.isEmpty {
-                        ChromeButton(icon: "square.stack", help: "Find the album in Spotify") {
+                        ChromeButton(icon: "square.stack", tint: tint, help: "Find the album in Spotify") {
                             open(search: "\(track.album) \(track.artist)")
                         }
                     }
                 }
-                Spacer(minLength: 4)
                 if isSpotify, let link = clipboardLink {
-                    ChromeButton(icon: "play.square", help: "Play the Spotify link you copied") {
+                    ChromeButton(icon: "play.square", tint: tint, help: "Play the Spotify link you copied") {
                         store.request(BarRequest.spotifyPlay(link))
                         clipboardLink = nil
                     }
                 }
+                Spacer(minLength: 0)
             }
             .onAppear { if isSpotify { readClipboard() } }
             .onChange(of: track.key) { if isSpotify { readClipboard() } }
@@ -818,32 +918,47 @@ private struct ArtCarousel: View {
     let source: MediaSource
     let track: MediaTrack
     let tint: String
+    /// The current art's side; the popover's is `defaultSize`, full screen
+    /// passes its own and everything else scales with it.
+    var size: CGFloat = ArtCarousel.defaultSize
+    /// How far a neighbor sits from the center, as a share of `size`.
+    var spread: CGFloat = 0.66
+    /// Clip to the frame (the popover, where the column is tight). Full
+    /// screen leaves room instead, so the covers and their glow show whole.
+    var clip = true
+    /// Show the previous and next covers beside the art. The popover keeps
+    /// to the one cover (swiping still skips); full screen shows them.
+    var neighbors = false
     @Environment(BarStore.self) private var store
     @State private var drag: CGFloat = 0
     /// Set while a swipe waits for the player to change tracks.
     @State private var swiped: CGFloat?
 
-    static let size: CGFloat = 200
-    static let side: CGFloat = 132
-    static let threshold: CGFloat = 60
+    static let defaultSize: CGFloat = 200
+    /// How far a neighbor sits from the center.
+    private var side: CGFloat { size * spread }
+    private var threshold: CGFloat { size * 0.3 }
+    private var scale: CGFloat { size / Self.defaultSize }
 
     var body: some View {
         let x = swiped ?? drag
-        let progress = min(abs(x) / Self.side, 1)
+        let progress = min(abs(x) / side, 1)
         ZStack {
-            neighbor(source.previous?.first, symbol: "backward.fill", at: -1, x: x)
-            neighbor(source.upNext?.first, symbol: "forward.fill", at: 1, x: x)
-            ArtView(path: track.artworkPath, key: track.key, tint: tint, size: Self.size) {
+            if neighbors {
+                neighbor(source.previous?.first, symbol: "backward.fill", at: -1, x: x)
+                neighbor(source.upNext?.first, symbol: "forward.fill", at: 1, x: x)
+            }
+            ArtView(path: track.artworkPath, key: track.key, tint: tint, size: size, fallback: fallbackPath) {
                 store.request(BarRequest.mediaToggle)
             }
             .offset(x: x)
             .scaleEffect(1 - 0.18 * progress)
-            .rotation3DEffect(.degrees(Double(-x / Self.side) * 35), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
+            .rotation3DEffect(.degrees(Double(-x / side) * 35), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
             .zIndex(1)
         }
-        .frame(height: Self.size + 20)
+        .frame(height: size + 20 * scale)
         .frame(maxWidth: .infinity)
-        .clipped()
+        .modifier(ClipIf(on: clip, margin: 32 * scale))
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 8)
@@ -853,10 +968,10 @@ private struct ArtCarousel: View {
                 }
                 .onEnded { g in
                     let dx = g.predictedEndTranslation.width
-                    if dx < -Self.threshold {
-                        commit(to: -Self.side, BarRequest.mediaNext)
-                    } else if dx > Self.threshold {
-                        commit(to: Self.side, BarRequest.mediaPreviousTrack)
+                    if dx < -threshold {
+                        commit(to: -side, BarRequest.mediaNext)
+                    } else if dx > threshold {
+                        commit(to: side, BarRequest.mediaPreviousTrack)
                     } else {
                         withAnimation(.spring(duration: 0.35)) { drag = 0 }
                     }
@@ -867,6 +982,13 @@ private struct ArtCarousel: View {
             swiped = nil
             drag = 0
         }
+    }
+
+    /// The neighbor card's art for the track now playing, while the track's
+    /// own art is still loading: after a swipe (or skip) the player reports
+    /// the new track before its artwork, and the card already has it.
+    private var fallbackPath: String? {
+        track.standInArt ?? NowPlayingStage.cardArt(source, track)
     }
 
     private func commit(to x: CGFloat, _ request: String) {
@@ -884,31 +1006,43 @@ private struct ArtCarousel: View {
     @ViewBuilder
     private func neighbor(_ card: TrackCard?, symbol: String, at slot: CGFloat, x: CGFloat) -> some View {
         let toward = slot < 0 ? max(x, 0) : max(-x, 0)
-        let progress = min(toward / Self.side, 1)
+        let progress = min(toward / side, 1)
         let color = card?.artColor ?? tint
         ZStack {
             RoundedRectangle(cornerRadius: 10).fill(Color(hex: color).opacity(0.22))
             if let path = card?.artworkPath, let image = ArtImages.image(path) {
+                // Queue art is small; soften it so it doesn't look pixelated.
                 Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
+                    .blur(radius: ArtView.softBlur(size), opaque: true)
             } else {
-                Image(systemName: symbol).font(.system(size: 28, weight: .light)).foregroundStyle(Color(hex: color))
+                Image(systemName: symbol).font(.system(size: 28 * scale, weight: .light)).foregroundStyle(Color(hex: color))
             }
         }
-        .frame(width: Self.size, height: Self.size)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 10 * scale))
         .overlay(alignment: .bottom) {
             if let card, progress > 0.4 {
-                Text(card.title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
-                    .padding(.horizontal, 8).padding(.vertical, 4)
+                Text(card.title).font(.system(size: 11 * max(scale * 0.8, 1), weight: .semibold)).lineLimit(1)
+                    .padding(.horizontal, 8 * scale).padding(.vertical, 4 * scale)
                     .background(.ultraThinMaterial, in: Capsule())
-                    .padding(8)
+                    .padding(8 * scale)
                     .transition(.opacity)
             }
         }
         .scaleEffect(0.82 + 0.18 * progress)
         .rotation3DEffect(.degrees(Double(slot) * -35 * (1 - progress)), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
-        .offset(x: slot * Self.side + x)
+        .offset(x: slot * side + x)
         .opacity(card == nil ? Double(progress) : 0.55 + 0.45 * progress)
+    }
+}
+
+/// Clips only when `on`, `margin` outside the frame so the art's glow
+/// shows whole while a swiped cover still stops short of what's beside it.
+private struct ClipIf: ViewModifier {
+    let on: Bool
+    var margin: CGFloat = 0
+    func body(content: Content) -> some View {
+        if on { content.padding(margin).clipped().padding(-margin) } else { content }
     }
 }
 
@@ -936,15 +1070,27 @@ private struct ArtView: View {
     let key: String
     let tint: String
     var size: CGFloat = 220
+    /// Shown while `path` has no image yet (the art is still loading).
+    var fallback: String? = nil
     let onTap: @MainActor () -> Void
     @State private var tilt: CGSize = .zero
+
+    /// The blur that hides low-resolution queue art at `size`.
+    static func softBlur(_ size: CGFloat) -> CGFloat { max(1.5, size / 110) }
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 12).fill(Color(hex: tint).opacity(0.25))
-            if let path, let image = ArtImages.image(path) {
+            if let image = path.flatMap({ ArtImages.image($0) }) {
                 Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
                     .id(key)
+                    .transition(.opacity)
+            } else if let image = fallback.flatMap({ ArtImages.image($0) }) {
+                // The neighbor's small art, softened like the neighbor was,
+                // until the track's own art arrives.
+                Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
+                    .blur(radius: Self.softBlur(size), opaque: true)
+                    .id(key + "\u{1F}low")
                     .transition(.opacity)
             } else {
                 Image(systemName: "music.note").font(.system(size: 54, weight: .ultraLight)).foregroundStyle(Color(hex: tint))
@@ -957,6 +1103,8 @@ private struct ArtView: View {
         .rotation3DEffect(.degrees(Double(-tilt.width) * 10), axis: (x: 0, y: 1, z: 0))
         .animation(.easeOut(duration: 0.2), value: tilt)
         .animation(.easeInOut(duration: 0.4), value: key)
+        // The sharp art fades in over the blurred stand-in when it loads.
+        .animation(.easeInOut(duration: 0.4), value: path)
         .onContinuousHover { phase in
             switch phase {
             case .active(let p): tilt = CGSize(width: (p.x - size / 2) / (size / 2), height: (p.y - size / 2) / (size / 2))
@@ -1007,23 +1155,32 @@ private struct Controls: View {
     @Environment(BarStore.self) private var store
 
     var body: some View {
-        let t = store.theme
-        HStack {
+        // Seven evenly spaced slots across the full width: lyrics at the left
+        // edge, volume at the right, play/pause in the middle.
+        HStack(spacing: 0) {
+            LyricsToggle(tint: tint)
+            Spacer(minLength: 0)
             if let shuffle = source.shuffle {
-                ControlButton(symbol: "shuffle", size: 13, color: shuffle ? tint : t.icon) { store.request(BarRequest.mediaShuffle) }
-            } else { Spacer().frame(width: 28) }
-            Spacer()
-            ControlButton(symbol: "backward.fill", size: 16, color: t.label) { store.request(BarRequest.mediaPrevious) }
+                ControlButton(symbol: "shuffle", size: 13, color: tint, dim: !shuffle) { store.request(BarRequest.mediaShuffle) }
+            } else { Color.clear.frame(width: 24, height: 28) }
+            Spacer(minLength: 0)
+            ControlButton(symbol: "backward.end.fill", size: 16, color: tint) { store.request(BarRequest.mediaPrevious) }
+            Spacer(minLength: 0)
             ControlButton(symbol: source.isPlaying ? "pause.circle.fill" : "play.circle.fill", size: 34, color: tint) {
                 store.request(BarRequest.mediaToggle)
             }
-            ControlButton(symbol: "forward.fill", size: 16, color: t.label) { store.request(BarRequest.mediaNext) }
-            Spacer()
+            Spacer(minLength: 0)
+            ControlButton(symbol: "forward.end.fill", size: 16, color: tint) { store.request(BarRequest.mediaNext) }
+            Spacer(minLength: 0)
             if let r = source.repeatMode {
-                ControlButton(symbol: r == .one ? "repeat.1" : "repeat", size: 13, color: r == .off ? t.icon : tint) {
+                ControlButton(symbol: r == .one ? "repeat.1" : "repeat", size: 13, color: tint, dim: r == .off) {
                     store.request(BarRequest.mediaRepeat)
                 }
-            } else { Spacer().frame(width: 28) }
+            } else { Color.clear.frame(width: 24, height: 28) }
+            Spacer(minLength: 0)
+            if let volume = source.volume {
+                VolumeButton(volume: volume, app: source.name, tint: tint)
+            } else { Color.clear.frame(width: 24, height: 28) }
         }
     }
 }
@@ -1031,17 +1188,20 @@ private struct Controls: View {
 private struct ControlButton: View {
     let symbol: String
     let size: CGFloat
+    /// The art's color, dimmed while the button's setting is off.
     let color: String
+    var dim = false
     let action: @MainActor () -> Void
     @State private var hovering = false
 
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: size))
-            .foregroundStyle(Color(hex: color))
+            .foregroundStyle(Color(hex: color).opacity(dim && !hovering ? 0.5 : 1))
+            .animation(.easeInOut(duration: 0.4), value: color)
             .scaleEffect(hovering ? 1.12 : 1)
             .animation(.easeOut(duration: 0.12), value: hovering)
-            .frame(width: max(28, size + 6), height: max(28, size + 6))
+            .frame(width: max(24, size + 6), height: max(28, size + 6))
             .contentTransition(.symbolEffect(.replace))
             .barAction(onHover: { hovering = $0 }, action)
     }
@@ -1061,16 +1221,17 @@ enum NowPlayingLayout: String, CaseIterable {
 
 /// Shows or hides lyrics everywhere Now Playing appears (popover, window,
 /// full screen). Hidden, the visualizer takes their space.
-struct LyricsToggle: View {
+private struct LyricsToggle: View {
     static let key = "nowPlaying.showLyrics"
-    var size: CGFloat = 22
+    let tint: String
+    @Environment(BarStore.self) private var store
     @AppStorage(LyricsToggle.key) private var show = true
 
     var body: some View {
-        ChromeButton(icon: "music.mic",
-                     help: show ? "Hide lyrics" : "Show lyrics", size: size, active: show) {
+        ControlButton(symbol: "music.mic", size: 14, color: tint, dim: !show) {
             withAnimation(.easeInOut(duration: 0.3)) { show.toggle() }
         }
+        .help(show ? "Hide lyrics" : "Show lyrics")
     }
 }
 
@@ -1098,8 +1259,18 @@ struct NowPlayingStage: View {
     @Environment(BarStore.self) private var store
     @AppStorage("nowPlaying.layout") private var layoutRaw = NowPlayingLayout.sideBySide.rawValue
     @AppStorage(LyricsToggle.key) private var showLyrics = true
+    @AppStorage(QueueToggle.key) private var showQueue = true
 
     private var layout: NowPlayingLayout { NowPlayingLayout(rawValue: layoutRaw) ?? .sideBySide }
+
+    /// Full screen draws the denser, higher frame rate visualizer.
+    private var placement: VisualizerPlacement { fullscreen ? .fullscreen : .popup }
+
+    /// Spotify signed in: there's a queue to show.
+    private var hasQueue: Bool {
+        guard case .media(let source)? = store.shownSource else { return false }
+        return source.id == "com.spotify.client" && store.snapshot.spotify.signedIn
+    }
 
     var body: some View {
         let t = store.theme
@@ -1113,6 +1284,7 @@ struct NowPlayingStage: View {
                         Image(systemName: "music.note").font(.system(size: 16, weight: .light))
                         Text(title).font(.custom(t.font, size: t.fontSize + 2).weight(.semibold))
                         NowPlayingLayoutSwitch().padding(.leading, 8)
+                        if hasQueue { QueueToggle() }
                         Spacer()
                     }
                     .foregroundStyle(Color(hex: t.accent))
@@ -1127,7 +1299,12 @@ struct NowPlayingStage: View {
         .clipped()
         .font(.custom(t.font, size: t.fontSize))
         .foregroundStyle(Color(hex: t.label))
+        // Layout changes (layout switch, lyrics, queue) ease between states.
+        // The toggles live in other views, and @AppStorage updates arrive
+        // outside their animation, so animate on the values here.
         .animation(.easeInOut(duration: 0.35), value: layoutRaw)
+        .animation(.easeInOut(duration: 0.35), value: showLyrics)
+        .animation(.easeInOut(duration: 0.35), value: showQueue)
     }
 
     private var title: String {
@@ -1141,7 +1318,8 @@ struct NowPlayingStage: View {
         let t = store.theme
         ZStack {
             Color(hex: t.popupBackground).opacity(0.85)
-            if case .media(let source)? = store.shownSource, let path = source.track?.artworkPath,
+            if case .media(let source)? = store.shownSource, let track = source.track,
+               let path = track.artworkPath ?? Self.cardArt(source, track),
                let image = ArtImages.image(path) {
                 Image(nsImage: image).resizable().scaledToFill()
                     .frame(width: size.width, height: size.height)
@@ -1157,6 +1335,12 @@ struct NowPlayingStage: View {
         .allowsHitTesting(false)
     }
 
+    /// A neighbor card's art for `track` while its own is loading.
+    static func cardArt(_ source: MediaSource, _ track: MediaTrack) -> String? {
+        let cards = (source.upNext ?? []) + (source.previous ?? [])
+        return track.standInArt ?? cards.first { $0.title == track.title && $0.artworkPath != nil }?.artworkPath
+    }
+
     @ViewBuilder
     private func content(_ area: CGSize) -> some View {
         let t = store.theme
@@ -1166,10 +1350,21 @@ struct NowPlayingStage: View {
                 let tint = track.artColor ?? t.accent
                 if area.width < 620 || area.height < 360 {
                     compact(source, track, tint, area)
-                } else if layout == .stage {
-                    stage(source, track, tint, area)
+                } else if hasQueue && showQueue && area.width >= 1000 {
+                    // The queue takes a column on the right; the layout
+                    // gets the rest.
+                    let pad = max(min(area.width, area.height) * 0.04, 20)
+                    let queue = min(max(area.width * 0.22, 280), 380)
+                    let rest = CGSize(width: area.width - queue - pad, height: area.height)
+                    HStack(spacing: 0) {
+                        chosenLayout(source, track, tint, rest)
+                            .frame(width: rest.width, height: rest.height)
+                        FullscreenQueue(tint: tint, width: queue, height: area.height - pad * 1.2)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                    .frame(width: area.width, height: area.height, alignment: .leading)
                 } else {
-                    sideBySide(source, track, tint, area)
+                    chosenLayout(source, track, tint, area)
                 }
             }
         case .audio(let source)?:
@@ -1178,7 +1373,7 @@ struct NowPlayingStage: View {
                 AppIconView(app: AppRef(bundleID: source.id, name: source.name), size: s * 0.28)
                 Text(source.name).font(.custom(t.font, size: t.fontSize + 6).bold())
                 Text(source.isActive ? "Playing sound" : "Quiet").foregroundStyle(Color(hex: t.label).opacity(0.7))
-                AudioVisualizer(source: source.id, playing: source.isActive, colors: [t.accent], cornerRadius: 14)
+                AudioVisualizer(source: source.id, playing: source.isActive, colors: [t.accent], placement: placement, cornerRadius: 14)
                     .frame(width: area.width * 0.7, height: area.height * 0.3)
             }
             .frame(width: area.width, height: area.height)
@@ -1190,29 +1385,64 @@ struct NowPlayingStage: View {
 
     // MARK: Layouts
 
+    @ViewBuilder
+    private func chosenLayout(_ source: MediaSource, _ track: MediaTrack, _ tint: String, _ area: CGSize) -> some View {
+        if layout == .stage {
+            stage(source, track, tint, area)
+        } else {
+            sideBySide(source, track, tint, area)
+        }
+    }
+
+    /// The carousel's width as a multiple of the art's side.
+    static let carouselWidth: CGFloat = 2.3
+
+    private func hasCarousel(_ source: MediaSource) -> Bool {
+        if let next = source.upNext, !next.isEmpty { return true }
+        return false
+    }
+
+    /// The album art; with the previous and next tracks beside it to swipe
+    /// to, as in the popover, when the player shares its queue.
+    @ViewBuilder
+    private func artwork(_ source: MediaSource, _ track: MediaTrack, _ tint: String, size: CGFloat) -> some View {
+        if hasCarousel(source) {
+            // Not clipped: the covers and their glow show whole. The frame
+            // is wide enough that the neighbors don't run into the text.
+            ArtCarousel(source: source, track: track, tint: tint, size: size, spread: 0.8, clip: false, neighbors: true)
+                .frame(width: size * Self.carouselWidth)
+        } else {
+            ArtView(path: track.artworkPath, key: track.key, tint: tint, size: size) {
+                store.request(BarRequest.mediaToggle)
+            }
+        }
+    }
+
     private func sideBySide(_ source: MediaSource, _ track: MediaTrack, _ tint: String, _ area: CGSize) -> some View {
         let pad = max(min(area.width, area.height) * 0.07, 24)
-        let art = min(area.height * 0.55, area.width * 0.32)
+        let carousel = hasCarousel(source)
+        // The carousel is wider than the art; keep the column about as wide
+        // as before by shrinking the art a little.
+        let art = min(area.height * 0.55, area.width * (carousel ? 0.2 : 0.32))
         let lyricSize = max(min(area.height / 30, 26), 15)
         return HStack(alignment: .center, spacing: pad) {
             VStack(alignment: .leading, spacing: 14) {
-                ArtView(path: track.artworkPath, key: track.key, tint: tint, size: art) {
-                    store.request(BarRequest.mediaToggle)
-                }
+                artwork(source, track, tint, size: art)
                 trackText(track, tint, size: lyricSize * 0.9)
                 Scrubber(source: source, tint: tint)
                 Controls(source: source, tint: tint)
                 TrackExtras(source: source, track: track, tint: tint)
             }
-            .frame(width: art)
+            .frame(width: carousel ? art * Self.carouselWidth : art)
             VStack(alignment: .leading, spacing: pad * 0.5) {
                 if showLyrics {
                     lyrics(source, track, tint, fontSize: lyricSize, height: nil, centered: false)
-                    AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 14)
+                        .transition(.opacity)
+                    AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], placement: placement, cornerRadius: 14)
                         .frame(height: area.height * 0.22)
                 } else {
                     // No lyrics: the terrain takes the whole column.
-                    AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 14)
+                    AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], placement: placement, cornerRadius: 14)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -1224,73 +1454,41 @@ struct NowPlayingStage: View {
 
     private func stage(_ source: MediaSource, _ track: MediaTrack, _ tint: String, _ area: CGSize) -> some View {
         let lyricSize = max(min(area.height / 32, 24), 14)
-        if !showLyrics {
-            return AnyView(stageWide(source, track, tint, area, textSize: lyricSize))
-        }
         // Content stacks above the visualizer rather than over it; the art
         // shrinks so lyrics, scrubber, controls and extras always fit.
         let vizHeight = area.height * 0.25
-        let fixed = lyricSize * 5.2 + lyricSize * 2.6 + 190
-        let art = max(min(area.height - vizHeight - fixed - 40, area.width * 0.4, area.height * 0.4), 64)
+        // Lyrics off: the art grows into their space instead.
+        let fixed = (showLyrics ? lyricSize * 5.2 : 0) + lyricSize * 2.6 + 190
+        let carouselExtra: CGFloat = hasCarousel(source) ? 0.1 : 0
+        let art = max(min((area.height - vizHeight - fixed - 40) / (1 + carouselExtra), area.width * 0.4,
+                          area.height * (showLyrics ? 0.4 : 0.55)), 64)
         let column = min(max(art * 1.6, 360), area.width * 0.8)
         return AnyView(VStack(spacing: 0) {
             VStack(spacing: 12) {
-                ArtView(path: track.artworkPath, key: track.key, tint: tint, size: art) {
-                    store.request(BarRequest.mediaToggle)
-                }
+                artwork(source, track, tint, size: art)
                 trackText(track, tint, size: lyricSize, centered: true)
-                lyrics(source, track, tint, fontSize: lyricSize, height: lyricSize * 5.2, centered: true)
-                    .frame(width: column)
+                if showLyrics {
+                    lyrics(source, track, tint, fontSize: lyricSize, height: lyricSize * 5.2, centered: true)
+                        .frame(width: column)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                }
                 Scrubber(source: source, tint: tint).frame(width: min(column, 420))
-                Controls(source: source, tint: tint).frame(width: min(column, 320))
-                TrackExtras(source: source, track: track, tint: tint).frame(width: min(column, 320))
+                Controls(source: source, tint: tint).frame(width: min(column, 420))
+                TrackExtras(source: source, track: track, tint: tint).frame(width: min(column, 420))
             }
             .frame(width: area.width, height: max(area.height - vizHeight, 0))
-            AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint],
+            AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], placement: placement,
                             opacity: 0.6)
                 .frame(width: area.width, height: vizHeight)
         }
         .frame(width: area.width, height: area.height))
     }
 
-    /// Stage layout with lyrics hidden: art and controls sit side by side in the
-    /// top band, and the visualizer gets the rest of the window below them, so
-    /// nothing is drawn over the terrain.
-    private func stageWide(_ source: MediaSource, _ track: MediaTrack, _ tint: String, _ area: CGSize,
-                           textSize: CGFloat) -> some View {
-        let pad = max(min(area.width, area.height) * 0.05, 20)
-        let band = max(min(area.height * 0.4, 300), 200)
-        let art = max(min(band - pad, area.width * 0.3), 90)
-        let column = min(max(area.width - art - pad * 3, 240), 420)
-        return VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: pad) {
-                ArtView(path: track.artworkPath, key: track.key, tint: tint, size: art) {
-                    store.request(BarRequest.mediaToggle)
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    trackText(track, tint, size: textSize, centered: false)
-                    Scrubber(source: source, tint: tint)
-                    Controls(source: source, tint: tint).frame(maxWidth: 320)
-                    TrackExtras(source: source, track: track, tint: tint).frame(maxWidth: 320)
-                }
-                .frame(width: column, alignment: .leading)
-            }
-            .padding(.horizontal, pad)
-            .frame(width: area.width, height: band)
-            AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint],
-                            opacity: 0.8)
-                .frame(width: area.width, height: max(area.height - band, 0))
-        }
-        .frame(width: area.width, height: area.height)
-    }
-
     private func compact(_ source: MediaSource, _ track: MediaTrack, _ tint: String, _ area: CGSize) -> some View {
         let art = min(area.height * 0.42, area.width * 0.32)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 12) {
-                ArtView(path: track.artworkPath, key: track.key, tint: tint, size: art) {
-                    store.request(BarRequest.mediaToggle)
-                }
+                artwork(source, track, tint, size: art)
                 VStack(alignment: .leading, spacing: 6) {
                     trackText(track, tint, size: 14)
                     if showLyrics {
@@ -1302,7 +1500,7 @@ struct NowPlayingStage: View {
             Scrubber(source: source, tint: tint)
             Controls(source: source, tint: tint)
             TrackExtras(source: source, track: track, tint: tint)
-            AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], cornerRadius: 8)
+            AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], placement: placement, cornerRadius: 8)
                 .frame(maxHeight: .infinity)
         }
         .padding(14)

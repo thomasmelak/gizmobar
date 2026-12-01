@@ -38,7 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         BackgroundCursor.enable()
         let config = loadConfig()
-        store = BarStore(config: config, theme: Theme.load(named: config.theme), icons: makeResolver(config))
+        store = BarStore(config: config, theme: Theme.load(named: config.theme).with(font: config.font), icons: makeResolver(config))
         store.attach(to: bus)
         store.themes = Theme.catalog()
 
@@ -129,6 +129,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "theme.set":
             guard let id = arg else { return }
             saveConfig("theme", ConfigEditor.string(id))
+            return
+        case "font.family":
+            // Empty: back to the theme's font.
+            saveConfig("family", arg.flatMap { $0.isEmpty ? nil : ConfigEditor.string($0) }, table: "font")
+            return
+        case "font.size":
+            saveConfig("size", arg.flatMap(Double.init).map { String(format: "%g", min(max($0, 8), 24)) }, table: "font")
             return
         case BarRequest.toggleIconStyle:
             let next: IconSettings.Style = store.config.icons.style == .custom ? .system : .custom
@@ -275,7 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let config = loadConfig()
         let layoutChanged = config.bar != store.config.bar || config.layout != store.config.layout
         store.config = config
-        store.theme = Theme.load(named: config.theme)
+        store.theme = Theme.load(named: config.theme).with(font: config.font)
         store.invalidateIcons(makeResolver(config))
         let media = self.media!, spectrum = self.spectrum!, spotify = self.spotify!, lyrics = self.lyrics!
         Task {

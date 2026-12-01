@@ -21,10 +21,20 @@ struct AudioVisualizer: View {
         let style: VisualizerStyle = media.visualizer == .off ? .off : (placement == .row ? .bars : media.visualizer)
         VisualizerRepresentable(config: VisualizerConfig(
             source: media.spectrum ? source : nil, playing: playing, style: style, placement: placement,
-            colors: colors, opacity: Float(opacity), bars: placement == .row ? 12 : media.bands
+            colors: colors, opacity: Float(opacity), bars: Self.bands(placement, configured: media.bands)
         ))
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .allowsHitTesting(false)
+    }
+
+    /// Spectrum bands: few in a list row, 128 full screen (so the ridges
+    /// carry fine detail across their width), else the configured count.
+    static func bands(_ placement: VisualizerPlacement, configured: Int) -> Int {
+        switch placement {
+        case .row: 12
+        case .fullscreen: max(configured, 128)
+        case .bar, .popup: configured
+        }
     }
 }
 

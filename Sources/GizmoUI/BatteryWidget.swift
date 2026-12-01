@@ -14,13 +14,28 @@ struct BatteryWidget: View {
             let t = store.theme
             Pill(focused: showing, hovered: hovering) {
                 HStack(spacing: 6) {
-                    Image(systemName: b.symbol)
-                        .font(.system(size: 15, weight: .light))
-                        .foregroundStyle(Color(hex: toneColor(b.tone, t)))
-                    Text("\(b.percent)%")
-                        .font(.custom(t.font, size: t.fontSize).monospacedDigit())
-                        .foregroundStyle(Color(hex: t.label))
-                        .frame(minWidth: 34, alignment: .leading)
+                    // The liquid tank fills with the charge, on the charger or not.
+                    ChargeTank(level: b.fraction, watts: b.chargingWatts, compact: true)
+                        .allowsHitTesting(false)
+                        .frame(width: 46, height: 24)
+                    if b.external {
+                        // Percent over the charging power, in the liquid's colour.
+                        VStack(alignment: .leading, spacing: -1) {
+                            Text(b.percentLabel)
+                                .font(.custom(t.font, size: t.fontSize).weight(.semibold).monospacedDigit())
+                                .foregroundStyle(Color(hex: t.label))
+                            Text(b.chargingWatts > 0 ? String(format: "%.0f W", b.chargingWatts) : (b.full ? "Charged" : "On power"))
+                                .font(.custom(t.font, size: t.fontSize - 2).monospacedDigit())
+                                .foregroundStyle(ChargeTank.color(ChargeTank.rgb(level: b.fraction)))
+                        }
+                        .frame(minWidth: 46, alignment: .leading)
+                    } else {
+                        // Low Power Mode and low charge still tint the percent.
+                        Text(b.percentLabel)
+                            .font(.custom(t.font, size: t.fontSize).monospacedDigit())
+                            .foregroundStyle(Color(hex: b.tone == .normal ? t.label : toneColor(b.tone, t)))
+                            .frame(minWidth: 46, alignment: .leading)
+                    }
                 }
             }
             .barAction(onHover: { hovering = $0 }) { showing.toggle() }
@@ -54,6 +69,24 @@ struct BatteryPopover: View {
                         BarSwitch(isOn: b.lowPower) { store.request(BarRequest.toggleLowPower) }
                     }
                 }
+                // The tank, then the percent and power under it, centred.
+                VStack(spacing: 10) {
+                    ChargeTank(level: b.fraction, watts: b.chargingWatts)
+                        .frame(height: 120)
+                        .help("Drag to turn")
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(b.percentLabel).font(.custom(t.font, size: t.fontSize + 8).weight(.semibold).monospacedDigit())
+                            .foregroundStyle(Color(hex: t.label))
+                        if b.chargingWatts > 0 {
+                            Text(String(format: "%.0f W", b.chargingWatts))
+                                .font(.custom(t.font, size: t.fontSize + 1).monospacedDigit())
+                                .foregroundStyle(ChargeTank.color(ChargeTank.rgb(level: b.fraction)))
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                PopupDivider()
                 PopupRow(icon: b.symbol, text: "State     \(b.stateLabel)", iconColor: toneColor(b.tone, t), action: settings)
                 PopupDivider()
                 PopupRow(icon: "hourglass", text: "Time      \(b.timeLabel)", action: settings)

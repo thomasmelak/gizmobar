@@ -32,6 +32,8 @@ cp "$BIN/Gizmobar" "$OUT/Contents/MacOS/Gizmobar"
 cp "$BIN/gizmo" "$OUT/Contents/MacOS/gizmo"
 cp -R icon-packs "$OUT/Contents/Resources/icon-packs"
 cp -R themes "$OUT/Contents/Resources/themes"
+# Built-in 3D models (the battery), drawn by the same engine as plugin models.
+cp -R models "$OUT/Contents/Resources/models"
 cp Resources/AppIcon/AppIcon.icns "$OUT/Contents/Resources/AppIcon.icns"
 # The example config, so `gizmo config init` works without a source checkout.
 mkdir -p "$OUT/Contents/Resources/examples"

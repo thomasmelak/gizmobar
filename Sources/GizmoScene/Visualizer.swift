@@ -13,6 +13,9 @@ public enum VisualizerPlacement: Sendable, Equatable {
     case popup
     /// A small one in a list row.
     case row
+    /// Full screen Now Playing: more bands, denser ridges, more points per ridge,
+    /// multisampled edges and up to 120 fps.
+    case fullscreen
 }
 
 /// What the view needs to know; set from SwiftUI.
@@ -42,7 +45,7 @@ public struct VisualizerConfig: Sendable, Equatable {
 /// A Metal view that pulls audio from `AudioFrameHub` once per frame, runs
 /// it through `CavaAnalyzer` and draws. It never touches SwiftUI state, so
 /// a frame redraws only this layer. Runs at 30 fps on the bar and 60 in the
-/// popover, and stops when paused and settled, hidden, or out of a window.
+/// popover (up to 120 full screen), and stops when paused and settled, hidden, or out of a window.
 @MainActor
 public final class VisualizerView: MTKView, MTKViewDelegate {
     public private(set) var config: VisualizerConfig
@@ -61,12 +64,13 @@ public final class VisualizerView: MTKView, MTKViewDelegate {
 
     public init(config: VisualizerConfig) {
         self.config = config
-        analyzer = CavaAnalyzer(bars: config.bars)
+        analyzer = Self.analyzer(config)
         let device = VisualizerRenderer.device
         renderer = device.flatMap { VisualizerRenderer(device: $0) }
         super.init(frame: .zero, device: device)
         colorPixelFormat = .bgra8Unorm
         depthStencilPixelFormat = .depth32Float
+        sampleCount = Self.samples(config.placement)
         clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         framebufferOnly = true
         layer?.isOpaque = false
@@ -79,16 +83,44 @@ public final class VisualizerView: MTKView, MTKViewDelegate {
 
     required init(coder: NSCoder) { fatalError() }
 
+    /// Full screen runs longer FFTs so its many bands each get their own
+    /// bins. Ridges are stereo: the left channel on the left, the right on
+    /// the right.
+    static func analyzer(_ c: VisualizerConfig) -> CavaAnalyzer {
+        CavaAnalyzer(settings: .init(bars: c.bars, fftScale: c.placement == .fullscreen ? 2 : 1,
+                                     stereo: c.style == .ridgeline))
+    }
+
+    /// Frame rate per placement. Full screen asks for 120 so ProMotion
+    /// displays get it; 60 Hz screens just cap at 60.
+    static func fps(_ p: VisualizerPlacement) -> Float {
+        switch p {
+        case .fullscreen: 120
+        case .popup: 60
+        case .bar, .row: 30
+        }
+    }
+
+    /// 4x MSAA full screen, where the ridges are big enough for stair-steps
+    /// on the occluded edges to show; one sample everywhere else.
+    static func samples(_ p: VisualizerPlacement) -> Int {
+        guard p == .fullscreen, let d = VisualizerRenderer.device, d.supportsTextureSampleCount(4) else { return 1 }
+        return 4
+    }
+
     public override var isOpaque: Bool { false }
     public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     /// Updates from SwiftUI; cheap when nothing changed.
     public func apply(_ c: VisualizerConfig, force: Bool = false) {
         guard force || c != config else { return }
-        if c.bars != config.bars || c.source != config.source { analyzer = CavaAnalyzer(bars: c.bars) }
+        if c.bars != config.bars || c.source != config.source || c.placement != config.placement || c.style != config.style {
+            analyzer = Self.analyzer(c)
+        }
         if c.style != config.style || c.placement != config.placement { renderer?.reset() }
+        if c.placement != config.placement { sampleCount = Self.samples(c.placement) }
         config = c
-        let fps = Float(c.placement == .popup ? 60 : 30)
+        let fps = Self.fps(c.placement)
         preferredFramesPerSecond = Int(fps)
         link?.preferredFrameRateRange = CAFrameRateRange(minimum: fps / 2, maximum: fps, preferred: fps)
         renderer?.setColors(c.colors)
@@ -176,7 +208,7 @@ public final class VisualizerView: MTKView, MTKViewDelegate {
         let target = VisualizerRenderer.travel(bpm: analyzer.beat.bpm)
         travel += (target - travel) * min(1, dt * 1.5)
         _ = renderer.draw(analyzer.bars, dt: dt, travel: travel, pulse: analyzer.beat.pulse,
-                          config: config, pass: pass, drawable: drawable,
+                          config: config, pass: pass, drawable: drawable, samples: sampleCount,
                       viewport: SIMD2(Float(drawableSize.width), Float(drawableSize.height)),
                       scale: Float(window?.backingScaleFactor ?? 2))
         if !config.playing, analyzer.isSettled { link?.isPaused = true }
@@ -187,7 +219,7 @@ public final class VisualizerView: MTKView, MTKViewDelegate {
 @MainActor
 final class VisualizerRenderer {
     static let device = MTLCreateSystemDefaultDevice()
-    private static var cache: Pipelines?
+    private static var cache: [Int: Pipelines] = [:]
 
     struct Pipelines {
         let fill, glow, line, bars: MTLRenderPipelineState
@@ -211,18 +243,29 @@ final class VisualizerRenderer {
         var opacity: Float = 1
         /// 1 on a beat, falling to 0.
         var pulse: Float = 0
+        /// Copies of the field across the drawn width: 1 draws it once;
+        /// more mirrors it outward on both sides (full screen).
+        var span: Float = 1
+        /// Vertices per drawn ridge (`points` times `span`).
+        var vpoints: UInt32 = 64
     }
 
     /// Camera and size of the ridge field per placement.
     struct Ridge {
         var fov: Float, eye: SIMD3<Float>, target: SIMD3<Float>
         var rows: Int, gap: Float, width: Float, height: Float, lineWidth: Float, glow: Bool
+        /// Points along each ridge; more makes smoother curves on big views.
+        var points = 64
 
         static func `for`(_ p: VisualizerPlacement) -> Ridge {
             switch p {
             case .bar: Ridge(fov: 26, eye: [0, 1.0, 3.2], target: [0, 0.62, -1.4], rows: 18, gap: 0.22, width: 7.6, height: 1.5, lineWidth: 1, glow: true)
             case .popup: Ridge(fov: 32, eye: [0, 1.45, 3.3], target: [0, 0.25, -2.2], rows: 30, gap: 0.19, width: 6.0, height: 1.25, lineWidth: 1, glow: true)
             case .row: Ridge(fov: 26, eye: [0, 1.0, 3.2], target: [0, 0.62, -1.4], rows: 8, gap: 0.3, width: 7.6, height: 1.5, lineWidth: 0.75, glow: false)
+            // The popup's camera over a longer field, with eight times the
+            // points per ridge (about two per band). Drawn as a landscape
+            // (see `landscape`): its width follows the view's shape.
+            case .fullscreen: Ridge(fov: 32, eye: [0, 1.45, 3.3], target: [0, 0.25, -2.2], rows: 64, gap: 0.14, width: 6.0, height: 1.1, lineWidth: 1.25, glow: true, points: 512)
             }
         }
     }
@@ -241,24 +284,23 @@ final class VisualizerRenderer {
 
     private let device: MTLDevice
     private let queue: MTLCommandQueue
-    private let pipelines: Pipelines
     private var buffers: [MTLBuffer] = []
     private var frame = 0
     private let inFlight = DispatchSemaphore(value: 3)
     private var history: [Float] = []
     private var rows = 0
+    private var points = 0
     private var head = 0
     private var rowClock: Double = 0
     private var colors: [SIMD4<Float>] = [[1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1]]
 
     init?(device: MTLDevice) {
-        guard let queue = device.makeCommandQueue(), let p = Self.pipelines(device) else { return nil }
+        guard let queue = device.makeCommandQueue(), Self.pipelines(device, samples: 1) != nil else { return nil }
         self.device = device
         self.queue = queue
-        pipelines = p
     }
 
-    func reset() { rows = 0 }
+    func reset() { rows = 0; points = 0 }
 
     /// Takes a slot for one frame, or false when the GPU is still behind;
     /// the caller skips the frame instead of blocking the main thread.
@@ -269,8 +311,9 @@ final class VisualizerRenderer {
 
     func draw(_ bars: [Float], dt: Double, travel: Double, pulse: Float,
               config: VisualizerConfig, pass: MTLRenderPassDescriptor,
-              drawable: MTLDrawable?, viewport: SIMD2<Float>, scale: Float) -> MTLCommandBuffer?
+              drawable: MTLDrawable?, samples: Int = 1, viewport: SIMD2<Float>, scale: Float) -> MTLCommandBuffer?
     {
+        guard let pipelines = Self.pipelines(device, samples: samples) else { inFlight.signal(); return nil }
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         pass.depthAttachment?.loadAction = .clear
@@ -280,8 +323,9 @@ final class VisualizerRenderer {
         cmd.addCompletedHandler { _ in sem.signal() }
         if let enc = cmd.makeRenderCommandEncoder(descriptor: pass) {
             switch config.style {
-            case .ridgeline: drawRidges(bars, dt: dt, travel: travel, pulse: pulse, config: config, enc: enc, viewport: viewport, scale: scale)
-            case .bars: drawBars(bars, config: config, enc: enc, viewport: viewport)
+            case .ridgeline: drawRidges(bars, dt: dt, travel: travel, pulse: pulse, config: config, enc: enc,
+                                        pipelines: pipelines, viewport: viewport, scale: scale)
+            case .bars: drawBars(bars, config: config, enc: enc, pipelines: pipelines, viewport: viewport)
             case .off: break
             }
             enc.endEncoding()
@@ -294,12 +338,13 @@ final class VisualizerRenderer {
     // MARK: Ridgeline
 
     private func drawRidges(_ bars: [Float], dt: Double, travel: Double, pulse: Float, config: VisualizerConfig, enc: MTLRenderCommandEncoder,
-                            viewport: SIMD2<Float>, scale: Float)
+                            pipelines: Pipelines, viewport: SIMD2<Float>, scale: Float)
     {
         let r = Ridge.for(config.placement)
-        let p = Self.points
-        if rows != r.rows {
+        let p = r.points
+        if rows != r.rows || points != p {
             rows = r.rows
+            points = p
             history = [Float](repeating: 0, count: rows * p)
             head = 0
             rowClock = 0
@@ -309,7 +354,10 @@ final class VisualizerRenderer {
         // Push a new ridge at a steady rate; the newest (at the back) follows
         // the live bars in between.
         rowClock += dt
-        let ridge = Self.mirrored(Monstercat.apply(bars), points: p)
+        let n = config.bars
+        let ridge = bars.count == n * 2
+            ? Self.stereo(left: Monstercat.apply(Array(bars[..<n])), right: Monstercat.apply(Array(bars[n...])), points: p)
+            : Self.mirrored(Monstercat.apply(bars), points: p)
         let interval = travel / Double(rows)
         // Faster than the frame rate: push several rows per frame, eased from
         // the last ridge to this one so they don't repeat.
@@ -331,10 +379,18 @@ final class VisualizerRenderer {
         frame += 1
         history.withUnsafeBytes { buf.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
 
-        let mvp = Self.fitted(r, aspect: viewport.x / max(viewport.y, 1), margin: SIMD2(4, 4) / viewport * 2)
+        let aspect = viewport.x / max(viewport.y, 1)
+        // Full screen flies over a landscape: the whole spectrum spans the
+        // front edge, mirrored copies carry it past both sides, and the
+        // front ridge sits on the bottom edge. Elsewhere the field fits the view.
+        let (mvp, width, span) = config.placement == .fullscreen
+            ? Self.landscape(r, aspect: aspect)
+            : (Self.fitted(r, aspect: aspect, margin: SIMD2(4, 4) / viewport * 2), r.width, Float(1))
+        let vp = min(Int((Float(p) * span).rounded(.up)), 8192)
         var u = Uniforms(mvp: mvp, c0: colors[0], c1: colors[1], c2: colors[2], viewport: viewport,
-                         width: r.width, height: r.height, gap: r.gap, lineWidth: r.lineWidth * scale * (1 + pulse * 0.6),
-                         rows: UInt32(rows), points: UInt32(p), head: UInt32(head), opacity: config.opacity, pulse: pulse)
+                         width: width, height: r.height, gap: r.gap, lineWidth: r.lineWidth * scale * (1 + pulse * 0.6),
+                         rows: UInt32(rows), points: UInt32(p), head: UInt32(head), opacity: config.opacity, pulse: pulse,
+                         span: span, vpoints: UInt32(vp))
         let stride = MemoryLayout<Uniforms>.stride
         enc.setVertexBytes(&u, length: stride, index: 0)
         enc.setFragmentBytes(&u, length: stride, index: 0)
@@ -343,22 +399,23 @@ final class VisualizerRenderer {
         // 1. Each ridge's silhouette, depth only, so ridges hide the ones behind.
         enc.setRenderPipelineState(pipelines.fill)
         enc.setDepthStencilState(pipelines.writeDepth)
-        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: p * 2, instanceCount: rows)
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: vp * 2, instanceCount: rows)
         // 2. A soft glow under the front ridge.
         if r.glow {
             enc.setRenderPipelineState(pipelines.glow)
             enc.setDepthStencilState(pipelines.noDepth)
-            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: p * 2, instanceCount: 1)
+            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: vp * 2, instanceCount: 1)
         }
         // 3. The ridge lines, as screen-space ribbons.
         enc.setRenderPipelineState(pipelines.line)
         enc.setDepthStencilState(pipelines.testDepth)
-        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: p * 2, instanceCount: rows)
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: vp * 2, instanceCount: rows)
     }
 
     // MARK: Bars
 
-    private func drawBars(_ bars: [Float], config: VisualizerConfig, enc: MTLRenderCommandEncoder, viewport: SIMD2<Float>) {
+    private func drawBars(_ bars: [Float], config: VisualizerConfig, enc: MTLRenderCommandEncoder,
+                          pipelines: Pipelines, viewport: SIMD2<Float>) {
         var u = Uniforms(c0: colors[0], c1: colors[1], c2: colors[2], viewport: viewport,
                          points: UInt32(bars.count), opacity: config.opacity)
         var levels = bars.isEmpty ? [0] : bars
@@ -374,14 +431,28 @@ final class VisualizerRenderer {
 
     /// Bass in the middle, treble at both edges, tapering to nothing.
     static func mirrored(_ bars: [Float], points: Int) -> [Float] {
-        let n = bars.count
-        guard n > 0, points > 1 else { return [Float](repeating: 0, count: points) }
+        stereo(left: bars, right: bars, points: points)
+    }
+
+    /// The left channel from the middle out to the left edge, the right
+    /// channel out to the right edge: bass in the middle, treble at the
+    /// edges, tapering to nothing.
+    static func stereo(left: [Float], right: [Float], points: Int) -> [Float] {
+        guard !left.isEmpty, !right.isEmpty, points > 1 else { return [Float](repeating: 0, count: points) }
         return (0..<points).map { i in
-            let u = abs(Float(i) / Float(points - 1) * 2 - 1)
+            let x = Float(i) / Float(points - 1) * 2 - 1
+            let bars = x < 0 ? left : right
+            let n = bars.count
+            let u = abs(x)
             let f = u * Float(n - 1)
             let a = Int(f), t = f - Float(a)
-            let lo = bars[a], hi = bars[min(n - 1, a + 1)]
-            let v = lo + (hi - lo) * (t * t * (3 - 2 * t))
+            // Catmull-Rom through the neighbouring bars: a smooth curve
+            // instead of flat shoulders at each bar, which shows once a
+            // ridge has many points.
+            let p0 = bars[max(a - 1, 0)], p1 = bars[a], p2 = bars[min(n - 1, a + 1)], p3 = bars[min(n - 1, a + 2)]
+            let t2 = t * t, t3 = t2 * t
+            let c = 0.5 * ((2 * p1) + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (3 * p1 - p0 - 3 * p2 + p3) * t3)
+            let v = min(max(c, 0), 1)
             return v * pow(1 - u, 0.35) * (0.35 + 0.65 * (1 - u * u * 0.4))
         }
     }
@@ -436,6 +507,32 @@ final class VisualizerRenderer {
         return fit * mvp
     }
 
+    /// The camera for `r`, scaled so the front ridge's base sits on the
+    /// bottom edge and the highest peak reaches `top` (in NDC). The field's
+    /// width is set so the whole spectrum spans the front edge exactly;
+    /// `span` copies of it (mirrored outward) reach past both sides even at
+    /// the farthest ridge. Returns the matrix, the field width and the span.
+    static func landscape(_ r: Ridge, aspect: Float, top: Float = 0.75) -> (simd_float4x4, Float, Float) {
+        let mvp = perspective(fovY: r.fov * .pi / 180, aspect: aspect, near: 0.1, far: 50)
+            * lookAt(eye: r.eye, target: r.target, up: [0, 1, 0])
+        func ndc(_ p: SIMD3<Float>) -> SIMD2<Float> {
+            let q = mvp * SIMD4(p, 1)
+            return SIMD2(q.x, q.y) / q.w
+        }
+        let back = -Float(r.rows - 1) * r.gap
+        let base = ndc([0, 0, 0]).y
+        let peak = max(ndc([0, r.height, 0]).y, ndc([0, r.height, back]).y)
+        let s = (top + 1) / max(peak - base, 1e-4)
+        let ty = -1 - base * s
+        // On-screen half width per unit of field width, front and back.
+        let front = ndc([1, 0, 0]).x * s
+        let far = ndc([1, 0, back]).x * s
+        let width = 2 / max(front, 1e-4)
+        let span = max(1, front / max(far, 1e-4) * 1.04)
+        let fit = simd_float4x4(columns: ([s, 0, 0, 0], [0, s, 0, 0], [0, 0, 1, 0], [0, ty, 0, 1]))
+        return (fit * mvp, width, span)
+    }
+
     static func perspective(fovY: Float, aspect: Float, near: Float, far: Float) -> simd_float4x4 {
         let y = 1 / tan(fovY / 2), x = y / aspect, z = far / (near - far)
         return simd_float4x4(columns: ([x, 0, 0, 0], [0, y, 0, 0], [0, 0, z, -1], [0, 0, z * near, 0]))
@@ -447,8 +544,9 @@ final class VisualizerRenderer {
                                        [-dot(x, eye), -dot(y, eye), -dot(z, eye), 1]))
     }
 
-    private static func pipelines(_ device: MTLDevice) -> Pipelines? {
-        if let cache { return cache }
+    /// Built once per device and sample count.
+    private static func pipelines(_ device: MTLDevice, samples: Int) -> Pipelines? {
+        if let hit = cache[samples] { return hit }
         do {
             let lib = try device.makeLibrary(source: shaderSource, options: nil)
             func pso(_ vertex: String, _ fragment: String, colorWrite: Bool = true) throws -> MTLRenderPipelineState {
@@ -456,6 +554,7 @@ final class VisualizerRenderer {
                 d.vertexFunction = lib.makeFunction(name: vertex)
                 d.fragmentFunction = lib.makeFunction(name: fragment)
                 d.depthAttachmentPixelFormat = .depth32Float
+                d.rasterSampleCount = samples
                 let c = d.colorAttachments[0]!
                 c.pixelFormat = .bgra8Unorm
                 if colorWrite {
@@ -481,7 +580,7 @@ final class VisualizerRenderer {
                               line: try pso("line_vertex", "line_fragment"),
                               bars: try pso("bars_vertex", "bars_fragment"),
                               writeDepth: w, testDepth: t, noDepth: n)
-            cache = p
+            cache[samples] = p
             return p
         } catch {
             NSLog("gizmobar: visualizer shaders failed: \(error)")
@@ -501,6 +600,8 @@ final class VisualizerRenderer {
         uint rows, points, head;
         float opacity;
         float pulse;
+        float span;
+        uint vpoints;
     };
 
     static float3 pal(constant Uniforms& u, float t) {
@@ -508,12 +609,26 @@ final class VisualizerRenderer {
         return t < 0.5 ? mix(u.c0.rgb, u.c1.rgb, t * 2.0) : mix(u.c1.rgb, u.c2.rgb, t * 2.0 - 1.0);
     }
 
+    // Where drawn vertex `p` falls in the field, -1 (left edge) to 1 (right
+    // edge). Past the edges (span > 1) the field folds back on itself, so
+    // copies are mirrored outward and each side keeps its own channel.
+    static float fieldPos(constant Uniforms& u, uint p) {
+        float c = (float(p) / float(u.vpoints - 1) * 2.0 - 1.0) * u.span;
+        float m = fmod(abs(c), 2.0);
+        float a = m > 1.0 ? 2.0 - m : m;
+        return c < 0.0 ? -a : a;
+    }
+
     // Row 0 is the front. The newest ridge rises at the back and each one
     // travels toward the viewer as it ages, like terrain passing beneath.
     static float3 ridgePoint(constant Uniforms& u, const device float* h, uint row, uint p) {
         uint slot = (u.head + (u.rows - 1u - row)) % u.rows;
-        float x = (float(p) / float(u.points - 1) - 0.5) * u.width;
-        return float3(x, h[slot * u.points + p] * u.height, -float(row) * u.gap);
+        float x = (float(p) / float(u.vpoints - 1) - 0.5) * u.width * u.span;
+        float q = (fieldPos(u, p) * 0.5 + 0.5) * float(u.points - 1);
+        uint i0 = min(uint(q), u.points - 1);
+        uint i1 = min(i0 + 1, u.points - 1);
+        float y = mix(h[slot * u.points + i0], h[slot * u.points + i1], q - float(i0));
+        return float3(x, y * u.height, -float(row) * u.gap);
     }
 
     struct Plain { float4 pos [[position]]; };
@@ -536,7 +651,7 @@ final class VisualizerRenderer {
         if (!top) w.y = 0.0;
         Glow o;
         o.pos = u.mvp * float4(w, 1.0);
-        o.color = pal(u, abs(float(p) / float(u.points - 1) * 2.0 - 1.0) * 0.9);
+        o.color = pal(u, abs(fieldPos(u, p)) * 0.9);
         o.v = top ? 1.0 : 0.0;
         return o;
     }
@@ -552,7 +667,7 @@ final class VisualizerRenderer {
         uint p = vid / 2;
         float side = (vid % 2 == 0) ? -1.0 : 1.0;
         uint pa = p == 0 ? 0 : p - 1;
-        uint pb = min(p + 1, u.points - 1);
+        uint pb = min(p + 1, u.vpoints - 1);
         float4 c = u.mvp * float4(ridgePoint(u, h, row, p), 1.0);
         float4 a = u.mvp * float4(ridgePoint(u, h, row, pa), 1.0);
         float4 b = u.mvp * float4(ridgePoint(u, h, row, pb), 1.0);
@@ -565,7 +680,7 @@ final class VisualizerRenderer {
         o.pos = c;
         o.pos.xy += n * side * extent / half_vp * c.w;
         float t = float(row) / float(u.rows);
-        float uu = abs(float(p) / float(u.points - 1) * 2.0 - 1.0);
+        float uu = abs(fieldPos(u, p));
         o.color = pal(u, uu * 0.9 + t * 0.3);
         o.alpha = min(pow(1.0 - t, 1.6) * (row == 0 ? 1.0 : 0.75) * (1.0 + u.pulse), 1.0) * u.opacity;
         o.color = mix(o.color, float3(1.0), u.pulse * 0.35);

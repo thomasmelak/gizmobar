@@ -125,15 +125,52 @@ ui.scene({
   cross-fades over `blend` seconds. `ctx.scene.play(clip, { once })` plays
   one on top and returns to the current clip; `ctx.scene.clips()` lists
   them once the model has loaded.
-- **Parts**: `parts` and `ctx.scene.set(name, { color, visible, rotation })`
-  change glTF nodes by name. `ctx.scene.on("click", (part) => ...)` tells
+- **Parts**: `parts` and `ctx.scene.set(name, { color, visible, rotation, scale, position })`
+  change glTF nodes by name. `scale` and `position` survive clips, so a
+  part can show a level (a bar filling up) while an animation plays.
+- **Toon materials**: in the toon look a material's glTF `extras` can set
+  `{"gizmo": {"faces": "inside"}}` to draw only its inner walls (a
+  see-through box whose far walls show) or `{"gizmo": {"outline": false}}`
+  for no outline (thin lines). Transparent materials get no outline. `ctx.scene.on("click", (part) => ...)` tells
   you which node was clicked.
 - **Looks**: `toon` is flat color with an outline (the default; the outline needs macOS 15), `pbr` uses
   the model's own materials and lighting, `unlit` is flat color only.
+- **Speed and framing**: `speed` sets the clip rate (1 = as authored), so
+  it can follow a value; `zoom` above 1 brings the camera closer for models
+  much wider than tall; `camera: { yaw, pitch }` turns the view around and
+  above the model, in degrees.
 - **Cost**: a scene only renders while it animates or you drag it. When it
   is still, it is swapped for a snapshot, so a resting model costs nothing.
 - `popover` can also be a function that returns your own widget tree,
   like any pill.
+
+### 3D on the bar
+
+These rules hold for every 3D item, built in or from a plugin. The built-in
+battery follows them too: it's a `.glb` (`models/battery.glb`) drawn by the
+same engine as plugin models.
+
+- **One engine.** 3D goes through `ui.scene` (a model file) or `ui.globe`.
+  A plugin can't add a 3D view of its own, and built-in widgets don't
+  either: no SceneKit, Metal or RealityKit views made by hand inside a
+  pill. A live 3D view left in the bar's panel can stop every item on the
+  bar from taking clicks, so one item breaks them all.
+- **No animation loops on the bar.** On the bar a model is a still image:
+  the engine redraws it only when something changes (a part, a clip
+  switch, a drag in the popover) and freezes it right after. Never loop a
+  clip there, not even while something is happening (charging, playing):
+  a looping clip redraws the bar all the time and can starve every item's
+  clicks. Show the state in the still (a part's color, scale, position or
+  visibility) and keep live, looping clips for the popover and full
+  screen. One item must never be able to make the rest of the bar slow
+  or unresponsive.
+- **Clicks stay with the bar.** A model inside a pill without its own
+  `onClick` passes clicks to the pill. Dragging to turn a model is for the
+  popover and full screen, never the bar.
+- **Change the model, not the view.** Show state through `parts` (color,
+  scale, visible), the clip and its `speed`; don't rebuild the model.
+- **Size to the pill.** Keep a few points above and below the model; use
+  `zoom` rather than a bigger frame for wide models.
 
 `ui.globe` is the built-in dot globe, with the day side lit from the sun's
 real position:

@@ -113,6 +113,10 @@ public enum BarRequest {
     /// Saves a client ID to `[spotify]` and starts signing in.
     public static func spotifyConnect(_ clientID: String) -> String { "spotify.connect:\(clientID)" }
     public static func setTheme(_ id: String) -> String { "theme.set:\(id)" }
+    /// The bar's font family; nil goes back to the theme's.
+    public static func setFont(_ family: String?) -> String { "font.family:\(family ?? "")" }
+    /// The bar's font size; nil goes back to the theme's.
+    public static func setFontSize(_ size: Double?) -> String { "font.size:\(size.map { String($0) } ?? "")" }
     public static func setWarmth(_ v: Int) -> String { "displays.warmth:\(v)" }
     public static func setKeyboardBrightness(_ v: Int) -> String { "displays.keyboard:\(v)" }
     public static let toggleKeyboardAuto = "displays.keyboard.auto.toggle"

@@ -124,6 +124,16 @@ struct SceneOptionsTests {
         // A popover function (a callback id) isn't a popover size.
         #expect(SceneOptions.parse(["popover": ["$fn": 3]]).popoverSize == nil)
     }
+
+    @Test func parsesSpeedZoomAndPartScale() {
+        let o = SceneOptions.parse(["model": "m.glb", "speed": 2, "zoom": .number(1.5),
+                                    "parts": ["liquid": ["scale": [.number(0.4), 1, 1], "position": [1, 0, 0]]]])
+        #expect(o.speed == 2 && o.zoom == 1.5)
+        #expect(o.parts["liquid"]?.scale == [0.4, 1, 1] && o.parts["liquid"]?.position == [1, 0, 0])
+        let d = SceneOptions.parse(["model": "m.glb"])
+        #expect(d.speed == 1 && d.zoom == 1 && d.pitch == nil)
+        #expect(SceneOptions.parse(["camera": ["pitch": 18]]).pitch == 18)
+    }
 }
 
 @Suite struct CavaTests {
@@ -264,10 +274,63 @@ struct SceneOptionsTests {
         }
     }
 
+    /// Full screen: the front ridge's base is on the bottom edge, the whole
+    /// spectrum spans the front edge exactly, its mirrored copies run past
+    /// both sides at the farthest ridge, and peaks stay below the top.
+    @Test @MainActor func fullscreenLandscapeFillsTheView() {
+        let r = VisualizerRenderer.Ridge.for(.fullscreen)
+        for aspect in [Float(3400) / 1264, Float(16) / 10, Float(1)] {
+            let (mvp, width, span) = VisualizerRenderer.landscape(r, aspect: aspect)
+            func ndc(_ p: SIMD3<Float>) -> SIMD2<Float> { let q = mvp * SIMD4(p, 1); return SIMD2(q.x, q.y) / q.w }
+            let back = -Float(r.rows - 1) * r.gap
+            #expect(abs(ndc([0, 0, 0]).y + 1) < 1e-3, "aspect \(aspect)")
+            #expect(abs(ndc([width / 2, 0, 0]).x - 1) < 1e-3, "aspect \(aspect)")
+            let total = width * span
+            #expect(ndc([-total / 2, 0, back]).x <= -1 && ndc([total / 2, 0, back]).x >= 1, "aspect \(aspect)")
+            #expect(ndc([0, r.height, 0]).y <= 0.76 && ndc([0, r.height, back]).y <= 0.76, "aspect \(aspect)")
+        }
+    }
+
     @Test @MainActor func mirroredRidgeTapersToTheEdges() {
         let ridge = VisualizerRenderer.mirrored([Float](repeating: 1, count: 24), points: 64)
         #expect(ridge.first == 0 && ridge.last == 0)
         #expect(ridge[31] > 0.9 && ridge.allSatisfy { $0 >= 0 && $0 <= 1 })
+    }
+
+    /// Many points between few bars still make a curve that stays in range
+    /// and passes through the bars, not flat steps.
+    @Test @MainActor func mirroredRidgeIsSmoothWithManyPoints() {
+        let ridge = VisualizerRenderer.mirrored([1, 0, 1, 0, 1, 0], points: 256)
+        #expect(ridge.allSatisfy { $0 >= 0 && $0 <= 1 })
+        let steps = zip(ridge, ridge.dropFirst()).map { abs($1 - $0) }
+        #expect(steps.max()! < 0.1)
+    }
+
+    /// Full screen's 128 bands with the doubled FFT: every bar gets its own
+    /// bins, and the bass bars end about where the treble ones begin.
+    @Test func fullscreenPlanGivesEachBandItsOwnBins() {
+        let s = CavaAnalyzer.Settings(bars: 128, fftScale: 2)
+        let plan = CavaAnalyzer.plan(settings: s, sampleRate: 48_000, bassSize: 8192, trebleSize: 2048)
+        #expect(plan.count == 128)
+        for (a, b) in zip(plan, plan.dropFirst()) where a.useBass == b.useBass {
+            #expect(b.lo > a.hi)
+        }
+        let bassTop = Double(plan.filter { $0.useBass }.map { $0.hi }.max()! + 1) * 48_000 / 8192
+        #expect(bassTop < 550)
+    }
+
+    /// Stereo ridges: the left channel draws the left half only, the right
+    /// channel the right half.
+    @Test @MainActor func stereoRidgeKeepsChannelsOnTheirSides() {
+        let ridge = VisualizerRenderer.stereo(left: [Float](repeating: 1, count: 16), right: [Float](repeating: 0, count: 16), points: 64)
+        #expect(ridge[..<32].contains { $0 > 0.5 })
+        #expect(ridge[32...].allSatisfy { $0 == 0 })
+    }
+
+    /// A stereo analyzer keeps a bar set per channel, left first.
+    @Test func stereoAnalyzerHoldsBothChannels() {
+        let cava = CavaAnalyzer(settings: .init(bars: 16, stereo: true))
+        #expect(cava.bars.count == 32)
     }
 
     @Test @MainActor func colorStopsFromOneToThreeColors() {
@@ -320,6 +383,11 @@ import Metal
     @Test func popupDrawsFlatLinesWhenSilent() throws {
         let n = try litPixels(.popup, size: (540, 338), bars: 0)
         #expect(n > 540 * 4)
+    }
+
+    @Test func fullscreenDrawsAtScreenSize() throws {
+        let n = try litPixels(.fullscreen, size: (1600, 400), bars: 0.6)
+        #expect(n > 1600 * 400 / 50)
     }
 
     @Test func barDraws() throws {

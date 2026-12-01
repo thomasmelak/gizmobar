@@ -1,6 +1,7 @@
 import Foundation
 
-/// Live audio for visualizers, one ring of mono PCM per source. Capture code
+/// Live audio for visualizers: per source, rings of the mono mix and of the
+/// left and right channels. Capture code
 /// writes from any thread; a visualizer reads the latest window once per
 /// drawn frame and does its own analysis. Audio never goes through the
 /// EventBus or `BarSnapshot`, so it doesn't re-render SwiftUI.
@@ -44,6 +45,11 @@ public final class AudioFrameHub: @unchecked Sendable {
         }
     }
 
+    /// Which ring to read.
+    public enum Channel: Sendable {
+        case mono, left, right
+    }
+
     /// A read window: the latest samples, oldest first.
     public struct Window: Sendable {
         public var sampleRate: Double
@@ -54,6 +60,8 @@ public final class AudioFrameHub: @unchecked Sendable {
 
     private final class Ring {
         var samples = [Float](repeating: 0, count: AudioFrameHub.capacity)
+        var left = [Float](repeating: 0, count: AudioFrameHub.capacity)
+        var right = [Float](repeating: 0, count: AudioFrameHub.capacity)
         var head = 0
         var written: UInt64 = 0
         var info: Source
@@ -66,10 +74,56 @@ public final class AudioFrameHub: @unchecked Sendable {
     private let lock = NSLock()
     private var rings: [String: Ring] = [:]
 
+    /// Gets every mono chunk written for one source, on the writer's
+    /// thread (live transcription). Keep it quick.
+    public typealias Listener = @Sendable (_ samples: UnsafeBufferPointer<Float>, _ sampleRate: Double) -> Void
+    private var listeners: [UUID: (source: String, fn: Listener)] = [:]
+
+    @discardableResult
+    public func listen(source: String, _ fn: @escaping Listener) -> UUID {
+        let id = UUID()
+        lock.lock()
+        listeners[id] = (source, fn)
+        lock.unlock()
+        return id
+    }
+
+    public func stopListening(_ id: UUID) {
+        lock.lock()
+        listeners[id] = nil
+        lock.unlock()
+    }
+
     public init() {}
 
-    /// Appends mono float PCM for `source`. Any chunk size, any thread.
+    /// Appends mono float PCM for `source` (both channels get the same).
+    /// Any chunk size, any thread.
     public func write(source: String, samples: UnsafeBufferPointer<Float>, sampleRate: Double, at now: Date = Date()) {
+        store(source: source, samples: samples, left: nil, right: nil, sampleRate: sampleRate, at: now)
+    }
+
+    /// Appends stereo float PCM for `source`; the mono ring gets their mix.
+    public func write(source: String, left: UnsafeBufferPointer<Float>, right: UnsafeBufferPointer<Float>,
+                      sampleRate: Double, at now: Date = Date()) {
+        let n = min(left.count, right.count)
+        guard n > 0 else { return }
+        var mono = [Float](repeating: 0, count: n)
+        for i in 0..<n { mono[i] = (left[i] + right[i]) * 0.5 }
+        mono.withUnsafeBufferPointer {
+            store(source: source, samples: $0, left: UnsafeBufferPointer(rebasing: left[..<n]),
+                  right: UnsafeBufferPointer(rebasing: right[..<n]), sampleRate: sampleRate, at: now)
+        }
+    }
+
+    /// Convenience for arrays.
+    public func write(source: String, left: [Float], right: [Float], sampleRate: Double, at now: Date = Date()) {
+        left.withUnsafeBufferPointer { l in
+            right.withUnsafeBufferPointer { r in write(source: source, left: l, right: r, sampleRate: sampleRate, at: now) }
+        }
+    }
+
+    private func store(source: String, samples: UnsafeBufferPointer<Float>, left: UnsafeBufferPointer<Float>?,
+                       right: UnsafeBufferPointer<Float>?, sampleRate: Double, at now: Date) {
         guard !samples.isEmpty else { return }
         var sum: Float = 0
         var peak: Float = 0
@@ -80,7 +134,11 @@ public final class AudioFrameHub: @unchecked Sendable {
         let rms = (sum / Float(samples.count)).squareRoot()
 
         lock.lock()
-        defer { lock.unlock() }
+        let heard = listeners.values.filter { $0.source == source }.map(\.fn)
+        defer {
+            lock.unlock()
+            for fn in heard { fn(samples, sampleRate) }
+        }
         let ring: Ring
         if let r = rings[source] { ring = r } else {
             ring = Ring(id: source, sampleRate: sampleRate, now: now)
@@ -88,16 +146,24 @@ public final class AudioFrameHub: @unchecked Sendable {
         }
         let cap = Self.capacity
         // Only the newest `cap` samples of an oversized chunk matter.
-        let tail = samples.count > cap ? UnsafeBufferPointer(rebasing: samples[(samples.count - cap)...]) : samples
-        ring.samples.withUnsafeMutableBufferPointer { buf in
-            var i = ring.head
-            for s in tail {
-                buf[i] = s
-                i += 1
-                if i == cap { i = 0 }
-            }
-            ring.head = i
+        func tail(_ b: UnsafeBufferPointer<Float>) -> UnsafeBufferPointer<Float> {
+            b.count > cap ? UnsafeBufferPointer(rebasing: b[(b.count - cap)...]) : b
         }
+        func copy(_ src: UnsafeBufferPointer<Float>, into dst: inout [Float]) -> Int {
+            var i = ring.head
+            dst.withUnsafeMutableBufferPointer { buf in
+                for s in tail(src) {
+                    buf[i] = s
+                    i += 1
+                    if i == cap { i = 0 }
+                }
+            }
+            return i
+        }
+        let head = copy(samples, into: &ring.samples)
+        _ = copy(left ?? samples, into: &ring.left)
+        _ = copy(right ?? samples, into: &ring.right)
+        ring.head = head
         ring.written &+= UInt64(samples.count)
         ring.info.level = min(rms, 1)
         ring.info.peak = min(peak, 1)
@@ -107,15 +173,15 @@ public final class AudioFrameHub: @unchecked Sendable {
         if rms > Self.audible { ring.info.lastAudible = now }
     }
 
-    /// Convenience for arrays.
+    /// Convenience for arrays (mono).
     public func write(source: String, samples: [Float], sampleRate: Double, at now: Date = Date()) {
         samples.withUnsafeBufferPointer { write(source: source, samples: $0, sampleRate: sampleRate, at: now) }
     }
 
-    /// Copies the latest `into.count` samples of `source` (up to `capacity`),
-    /// oldest first. Nil when nothing was ever written for it.
+    /// Copies the latest `into.count` samples of `source`'s `channel` (up to
+    /// `capacity`), oldest first. Nil when nothing was ever written for it.
     @discardableResult
-    public func read(source: String, into out: inout [Float]) -> Window? {
+    public func read(source: String, channel: Channel = .mono, into out: inout [Float]) -> Window? {
         lock.lock()
         defer { lock.unlock() }
         guard let ring = rings[source] else { return nil }
@@ -123,7 +189,12 @@ public final class AudioFrameHub: @unchecked Sendable {
         let n = min(out.count, cap)
         // Front-pad when the caller wants more than we have.
         let pad = out.count - n
-        ring.samples.withUnsafeBufferPointer { buf in
+        let ringSamples: [Float] = switch channel {
+        case .mono: ring.samples
+        case .left: ring.left
+        case .right: ring.right
+        }
+        ringSamples.withUnsafeBufferPointer { buf in
             out.withUnsafeMutableBufferPointer { dst in
                 for i in 0..<pad { dst[i] = 0 }
                 var j = ring.head - n

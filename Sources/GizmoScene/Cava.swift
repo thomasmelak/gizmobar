@@ -18,12 +18,24 @@ public final class CavaAnalyzer {
         /// cava's `noise_reduction`: 0 is jumpy, 1 is very smooth. Tuned for 60 fps.
         public var noiseReduction: Float = 0.77
         public var autoSensitivity = true
+        /// Multiplies both FFT lengths (capped by `AudioFrameHub.capacity`).
+        /// 2 gives full screen's many narrow bars a bin of their own each,
+        /// so they show real detail instead of repeating their neighbours.
+        public var fftScale = 1
+        /// Analyze the left and right channels apart: `bars` holds the
+        /// left channel's bars, then the right's, under one sensitivity.
+        public var stereo = false
 
-        public init(bars: Int) { self.bars = max(bars, 1) }
+        public init(bars: Int, fftScale: Int = 1, stereo: Bool = false) {
+            self.bars = max(bars, 1)
+            self.fftScale = max(fftScale, 1)
+            self.stereo = stereo
+        }
     }
 
     public let settings: Settings
-    /// Heights, 0...1, one per bar.
+    /// Heights, 0...1, one per bar; stereo: the left channel's, then the
+    /// right's.
     public private(set) var bars: [Float]
     /// The sensitivity auto-sens settled on (starts at 1).
     public private(set) var sensitivity: Float = 1
@@ -42,13 +54,15 @@ public final class CavaAnalyzer {
     private var treble: FFT?
     private var plan: [(useBass: Bool, lo: Int, hi: Int, eq: Float)] = []
     private var window: [Float] = []
+    /// The right channel's window, when stereo.
+    private var windowR: [Float] = []
     private var lastWritten: UInt64?
     private var staleFor: Double = 0
     private var fake: [Float] = []
 
     public init(settings: Settings) {
         self.settings = settings
-        let n = settings.bars
+        let n = settings.bars * (settings.stereo ? 2 : 1)
         bars = .init(repeating: 0, count: n)
         mem = bars; peak = bars; fall = bars; prev = bars; raw = bars
     }
@@ -71,7 +85,9 @@ public final class CavaAnalyzer {
         }
         let sr = hub.source(source)?.sampleRate ?? 0
         if sr > 0, sr != sampleRate { configure(sampleRate: sr) }
-        if let bass, sampleRate > 0, let w = hub.read(source: source, into: &window) {
+        if let bass, sampleRate > 0,
+           let w = hub.read(source: source, channel: settings.stereo ? .left : .mono, into: &window) {
+            if settings.stereo { hub.read(source: source, channel: .right, into: &windowR) }
             // Nothing new for a while: the tap stopped. Don't loop on the
             // last window.
             if w.written == lastWritten { staleFor += dt } else { staleFor = 0 }
@@ -100,9 +116,12 @@ public final class CavaAnalyzer {
     }
 
     /// The lowest quarter of the bars, before sensitivity: kicks and bass.
+    /// Stereo: both channels' lowest quarter.
     private var bassEnergy: Float {
-        let n = max(1, raw.count / 4)
-        return raw.prefix(n).reduce(0, +) / Float(n)
+        let n = max(1, settings.bars / 4)
+        var sum = raw.prefix(n).reduce(0, +)
+        if settings.stereo { sum = (sum + raw.dropFirst(settings.bars).prefix(n).reduce(0, +)) / 2 }
+        return sum / Float(n)
     }
 
     /// Runs one frame on `samples` (mono, newest last, at least the long
@@ -116,6 +135,7 @@ public final class CavaAnalyzer {
         } else {
             window = [Float](repeating: 0, count: n - samples.count) + samples
         }
+        windowR = window
         analyze(bass: bass)
         process(fps: fps)
     }
@@ -125,11 +145,13 @@ public final class CavaAnalyzer {
     /// FFT sizes follow the sample rate so the bins keep their width in Hz.
     private func configure(sampleRate sr: Double) {
         sampleRate = sr
-        let trebleSize = sr > 64_000 ? 2048 : (sr > 32_000 ? 1024 : 512)
-        let bassSize = trebleSize * 4
+        let base = sr > 64_000 ? 2048 : (sr > 32_000 ? 1024 : 512)
+        let bassSize = min(base * 4 * settings.fftScale, AudioFrameHub.capacity)
+        let trebleSize = min(base * settings.fftScale, bassSize / 2)
         bass = FFT(size: bassSize)
         treble = FFT(size: trebleSize)
         window = [Float](repeating: 0, count: min(bassSize, AudioFrameHub.capacity))
+        windowR = settings.stereo ? window : []
         plan = Self.plan(settings: settings, sampleRate: sr, bassSize: bassSize, trebleSize: trebleSize)
         lastWritten = nil
     }
@@ -164,15 +186,21 @@ public final class CavaAnalyzer {
     // MARK: Per frame
 
     private func analyze(bass: FFT) {
-        let tail = treble.map { Array(window.suffix($0.size)) }
-        let bassMag = bass.magnitudes(window)
+        analyze(window, bass: bass, into: 0)
+        if settings.stereo { analyze(windowR, bass: bass, into: settings.bars) }
+    }
+
+    /// One channel's bars into `raw`, starting at `offset`.
+    private func analyze(_ samples: [Float], bass: FFT, into offset: Int) {
+        let tail = treble.map { Array(samples.suffix($0.size)) }
+        let bassMag = bass.magnitudes(samples)
         let trebleMag = treble?.magnitudes(tail ?? []) ?? []
         for (i, p) in plan.enumerated() {
             let mag = p.useBass ? bassMag : trebleMag
-            guard p.hi < mag.count else { raw[i] = 0; continue }
+            guard p.hi < mag.count else { raw[offset + i] = 0; continue }
             var sum: Float = 0
             for b in p.lo...p.hi { sum += mag[b] }
-            raw[i] = sum / Float(p.hi - p.lo + 1) * p.eq
+            raw[offset + i] = sum / Float(p.hi - p.lo + 1) * p.eq
         }
     }
 
@@ -216,7 +244,7 @@ public final class CavaAnalyzer {
 
     /// Eases toward random targets; middle bars reach higher.
     private func fakeStep(dt: Double) {
-        let n = settings.bars
+        let n = bars.count
         if fake.count != n { fake = .init(repeating: 0, count: n) }
         let mid = Float(n) / 2
         let k = Float(min(1, dt * 8))

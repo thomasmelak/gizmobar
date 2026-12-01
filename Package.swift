@@ -32,6 +32,8 @@ let package = Package(
                 .linkedFramework("CoreAudio"),
                 .linkedFramework("Accelerate"),
                 .linkedFramework("Carbon"),
+                .linkedFramework("Speech"),
+                .linkedFramework("AVFoundation"),
             ]
         ),
         // TypeScript plugins: one JavaScriptCore context per plugin.

@@ -113,6 +113,14 @@ public struct Theme: Sendable, Equatable, Decodable {
         return dirs
     }
 
+    /// This theme with `[font]` from the config laid over its own font.
+    public func with(font settings: FontSettings) -> Theme {
+        var t = self
+        if let family = settings.family, !family.isEmpty { t.font = family }
+        if let size = settings.size, size > 0 { t.fontSize = size }
+        return t
+    }
+
     public static func load(named name: String, in dirs: [URL] = Theme.searchDirs) -> Theme {
         for dir in dirs {
             let url = dir.appendingPathComponent("\(name).toml")
