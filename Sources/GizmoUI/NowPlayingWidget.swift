@@ -1252,7 +1252,8 @@ struct NowPlayingStage: View {
         let t = store.theme
         ZStack {
             Color(hex: t.popupBackground).opacity(0.85)
-            if case .media(let source)? = store.shownSource, let path = source.track?.artworkPath,
+            if case .media(let source)? = store.shownSource, let track = source.track,
+               let path = track.artworkPath ?? Self.cardArt(source, track),
                let image = ArtImages.image(path) {
                 Image(nsImage: image).resizable().scaledToFill()
                     .frame(width: size.width, height: size.height)
@@ -1266,6 +1267,12 @@ struct NowPlayingStage: View {
         .frame(width: size.width, height: size.height)
         .clipped()
         .allowsHitTesting(false)
+    }
+
+    /// A neighbor card's art for `track` while its own is loading.
+    static func cardArt(_ source: MediaSource, _ track: MediaTrack) -> String? {
+        let cards = (source.upNext ?? []) + (source.previous ?? [])
+        return cards.first { $0.title == track.title && $0.artworkPath != nil }?.artworkPath
     }
 
     @ViewBuilder

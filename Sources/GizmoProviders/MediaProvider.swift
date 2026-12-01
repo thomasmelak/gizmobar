@@ -25,6 +25,8 @@ public actor MediaProvider: Provider {
     private var lastArtKey: [String: String] = [:]
     private var history: [String: TrackHistory] = [:]
     private var upNext: [String: [TrackCard]] = [:]
+    /// Palettes of neighbor cards' art, by file path.
+    private var cardColors: [String: [String]] = [:]
     private let scripts = ScriptRunner()
 
     static let spotify = "com.spotify.client"
@@ -426,7 +428,9 @@ public actor MediaProvider: Provider {
 
     /// Stores a refreshed source, noting the track it replaced in history.
     private func record(_ source: MediaSource) {
+        var source = source
         let id = source.id
+        borrowColors(&source)
         if let old = sources[id]?.track, let new = source.track, old.key != new.key {
             if history[id]?.cards.first?.id == TrackCard(new).id {
                 history[id]?.returned(to: new)
@@ -437,6 +441,26 @@ public actor MediaProvider: Provider {
             }
         }
         sources[id] = source
+    }
+
+    /// A new track's art takes a moment to load. Until it does, take the UI
+    /// colors from the neighbor card that already showed it (queued next,
+    /// or played before), so they don't fall back to the theme's.
+    private func borrowColors(_ source: inout MediaSource) {
+        guard let track = source.track, track.artColor == nil else { return }
+        let cards = (upNext[source.id] ?? []) + (history[source.id]?.cards ?? [])
+        guard let path = cards.first(where: { $0.title == track.title && $0.artworkPath != nil })?.artworkPath else { return }
+        let colors: [String]
+        if let hit = cardColors[path] {
+            colors = hit
+        } else {
+            colors = Self.colors(of: URL(fileURLWithPath: path))
+            if cardColors.count > 32 { cardColors.removeAll() }
+            cardColors[path] = colors
+        }
+        guard let first = colors.first else { return }
+        source.track?.artColor = first
+        source.track?.artGradient = colors.count > 1 ? colors : nil
     }
 
     /// Sets what plays next on a source (from the Spotify queue).
