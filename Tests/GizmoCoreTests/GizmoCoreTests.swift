@@ -1018,6 +1018,18 @@ struct InputSourceTests {
         #expect(t.update(status(63, raw: 3101)) == 63.0) // macOS stepped
     }
 
+    @Test func countsCurrentWhenTheRawReadingLags() {
+        var t = PercentTenths()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        func s(_ p: Int) -> BatteryStatus {
+            BatteryStatus(percent: p, rawCapacity: 3000, rawMaxCapacity: 5000, milliamps: 6000, external: true,
+                          charging: true, rateMilliwatts: 70_000)
+        }
+        #expect(t.update(s(62), at: start) == 62.0)
+        // 6 A for 12 s = 20 mAh = 0.4 % of 5000 mAh, though raw hasn't moved.
+        #expect(t.update(s(62), at: start.addingTimeInterval(12)) == 62.4)
+    }
+
     @Test func countsDownWhileDischarging() {
         var t = PercentTenths()
         #expect(t.update(status(40, raw: 2000, charging: false)) == 40.9)

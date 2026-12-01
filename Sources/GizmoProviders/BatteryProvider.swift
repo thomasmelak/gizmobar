@@ -165,6 +165,7 @@ public actor BatteryProvider: Provider {
             percent: int("CurrentCapacity") ?? 0,
             rawCapacity: int("AppleRawCurrentCapacity"),
             rawMaxCapacity: int("AppleRawMaxCapacity"),
+            milliamps: amperage,
             external: bool("ExternalConnected"),
             charging: bool("IsCharging"),
             full: bool("FullyCharged"),
