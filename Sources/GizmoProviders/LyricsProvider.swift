@@ -2,7 +2,8 @@ import Foundation
 import GizmoCore
 
 /// Lyrics for the selected track from LRCLIB (lrclib.net): synced when it
-/// has timings, plain otherwise. Looked up once per track and kept for the
+/// has timings, plain otherwise. Spotify podcast episodes get the
+/// transcript their show publishes instead (`PodcastTranscripts`). Looked up once per track and kept for the
 /// session; nothing is published when none are found.
 public actor LyricsProvider: Provider {
     public nonisolated let id = "lyrics"
@@ -46,7 +47,8 @@ public actor LyricsProvider: Provider {
         if let cached = cache[track.key] {
             lyrics = cached
         } else {
-            lyrics = await Self.fetch(track)
+            // Podcast episodes: the show's published transcript.
+            lyrics = PodcastTranscripts.isEpisode(track) ? await PodcastTranscripts.fetch(track) : await Self.fetch(track)
             cache[track.key] = lyrics
         }
         guard current == track.key else { return }

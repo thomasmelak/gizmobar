@@ -967,3 +967,39 @@ struct InputSourceTests {
         #expect(try GizmoConfig.parse("").spotify.pins.isEmpty)
     }
 }
+
+@Suite struct TranscriptTests {
+    @Test func webVTTCuesJoinIntoSentences() {
+        let vtt = """
+        WEBVTT
+
+        00:00:01.000 --> 00:00:02.500
+        <v Host>Welcome back to
+
+        00:00:02.500 --> 00:00:04.000
+        the show.
+
+        01:02.250 --> 01:04.000
+        Next question?
+        """
+        let lines = Transcript.parse(vtt, type: "text/vtt")
+        #expect(lines.map(\.text) == ["Welcome back to the show.", "Next question?"])
+        #expect(lines.map(\.time) == [1.0, 62.25])
+    }
+
+    @Test func subRipTimesUseCommas() {
+        let srt = "1\n00:01:05,500 --> 00:01:07,000\nHello there.\n"
+        #expect(Transcript.parse(srt, type: "application/x-subrip") == [LyricLine(time: 65.5, text: "Hello there.")])
+    }
+
+    @Test func podcastJSONSegments() {
+        let json = #"{"version":"1.0","segments":[{"startTime":0.5,"endTime":1,"body":"Hi."},{"startTime":2,"body":"Bye."}]}"#
+        #expect(Transcript.parse(json, type: "application/json").map(\.time) == [0.5, 2])
+    }
+
+    @Test func plainAndHTMLAreUnsynced() {
+        let lines = Transcript.parse("<p>One</p>\n<p>Two &amp; three</p>", type: "text/html")
+        #expect(lines.map(\.text) == ["One", "Two & three"])
+        #expect(lines.allSatisfy { $0.time == nil })
+    }
+}
