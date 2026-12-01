@@ -280,6 +280,19 @@ struct SceneOptionsTests {
         #expect(steps.max()! < 0.1)
     }
 
+    /// Full screen's 128 bands with the doubled FFT: every bar gets its own
+    /// bins, and the bass bars end about where the treble ones begin.
+    @Test func fullscreenPlanGivesEachBandItsOwnBins() {
+        let s = CavaAnalyzer.Settings(bars: 128, fftScale: 2)
+        let plan = CavaAnalyzer.plan(settings: s, sampleRate: 48_000, bassSize: 8192, trebleSize: 2048)
+        #expect(plan.count == 128)
+        for (a, b) in zip(plan, plan.dropFirst()) where a.useBass == b.useBass {
+            #expect(b.lo > a.hi)
+        }
+        let bassTop = Double(plan.filter { $0.useBass }.map { $0.hi }.max()! + 1) * 48_000 / 8192
+        #expect(bassTop < 550)
+    }
+
     @Test @MainActor func colorStopsFromOneToThreeColors() {
         #expect(VisualizerRenderer.stops([]).count == 3)
         let one = VisualizerRenderer.stops(["#ff0000"])

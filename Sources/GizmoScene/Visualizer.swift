@@ -13,7 +13,7 @@ public enum VisualizerPlacement: Sendable, Equatable {
     case popup
     /// A small one in a list row.
     case row
-    /// Full screen Now Playing: denser ridges, more points per ridge,
+    /// Full screen Now Playing: more bands, denser ridges, more points per ridge,
     /// multisampled edges and up to 120 fps.
     case fullscreen
 }
@@ -64,7 +64,7 @@ public final class VisualizerView: MTKView, MTKViewDelegate {
 
     public init(config: VisualizerConfig) {
         self.config = config
-        analyzer = CavaAnalyzer(bars: config.bars)
+        analyzer = Self.analyzer(config)
         let device = VisualizerRenderer.device
         renderer = device.flatMap { VisualizerRenderer(device: $0) }
         super.init(frame: .zero, device: device)
@@ -82,6 +82,11 @@ public final class VisualizerView: MTKView, MTKViewDelegate {
     }
 
     required init(coder: NSCoder) { fatalError() }
+
+    /// Full screen runs longer FFTs so its many bands each get their own bins.
+    static func analyzer(_ c: VisualizerConfig) -> CavaAnalyzer {
+        CavaAnalyzer(settings: .init(bars: c.bars, fftScale: c.placement == .fullscreen ? 2 : 1))
+    }
 
     /// Frame rate per placement. Full screen asks for 120 so ProMotion
     /// displays get it; 60 Hz screens just cap at 60.
@@ -106,7 +111,7 @@ public final class VisualizerView: MTKView, MTKViewDelegate {
     /// Updates from SwiftUI; cheap when nothing changed.
     public func apply(_ c: VisualizerConfig, force: Bool = false) {
         guard force || c != config else { return }
-        if c.bars != config.bars || c.source != config.source { analyzer = CavaAnalyzer(bars: c.bars) }
+        if c.bars != config.bars || c.source != config.source || c.placement != config.placement { analyzer = Self.analyzer(c) }
         if c.style != config.style || c.placement != config.placement { renderer?.reset() }
         if c.placement != config.placement { sampleCount = Self.samples(c.placement) }
         config = c
@@ -248,8 +253,9 @@ final class VisualizerRenderer {
             case .popup: Ridge(fov: 32, eye: [0, 1.45, 3.3], target: [0, 0.25, -2.2], rows: 30, gap: 0.19, width: 6.0, height: 1.25, lineWidth: 1, glow: true)
             case .row: Ridge(fov: 26, eye: [0, 1.0, 3.2], target: [0, 0.62, -1.4], rows: 8, gap: 0.3, width: 7.6, height: 1.5, lineWidth: 0.75, glow: false)
             // The popup's field and camera, with half again as many rows
-            // packed into the same depth and four times the points per ridge.
-            case .fullscreen: Ridge(fov: 32, eye: [0, 1.45, 3.3], target: [0, 0.25, -2.2], rows: 46, gap: 0.124, width: 6.0, height: 1.25, lineWidth: 1.25, glow: true, points: 256)
+            // packed into the same depth and eight times the points per
+            // ridge (about two per band, mirrored).
+            case .fullscreen: Ridge(fov: 32, eye: [0, 1.45, 3.3], target: [0, 0.25, -2.2], rows: 46, gap: 0.124, width: 6.0, height: 1.25, lineWidth: 1.25, glow: true, points: 512)
             }
         }
     }

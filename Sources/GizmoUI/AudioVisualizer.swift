@@ -27,12 +27,12 @@ struct AudioVisualizer: View {
         .allowsHitTesting(false)
     }
 
-    /// Spectrum bands: few in a list row, the most the analyzer allows full
-    /// screen (so the ridges carry more detail), else the configured count.
+    /// Spectrum bands: few in a list row, 128 full screen (so the ridges
+    /// carry fine detail across their width), else the configured count.
     static func bands(_ placement: VisualizerPlacement, configured: Int) -> Int {
         switch placement {
         case .row: 12
-        case .fullscreen: max(configured, 64)
+        case .fullscreen: max(configured, 128)
         case .bar, .popup: configured
         }
     }

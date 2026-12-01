@@ -18,8 +18,15 @@ public final class CavaAnalyzer {
         /// cava's `noise_reduction`: 0 is jumpy, 1 is very smooth. Tuned for 60 fps.
         public var noiseReduction: Float = 0.77
         public var autoSensitivity = true
+        /// Multiplies both FFT lengths (capped by `AudioFrameHub.capacity`).
+        /// 2 gives full screen's many narrow bars a bin of their own each,
+        /// so they show real detail instead of repeating their neighbours.
+        public var fftScale = 1
 
-        public init(bars: Int) { self.bars = max(bars, 1) }
+        public init(bars: Int, fftScale: Int = 1) {
+            self.bars = max(bars, 1)
+            self.fftScale = max(fftScale, 1)
+        }
     }
 
     public let settings: Settings
@@ -125,8 +132,9 @@ public final class CavaAnalyzer {
     /// FFT sizes follow the sample rate so the bins keep their width in Hz.
     private func configure(sampleRate sr: Double) {
         sampleRate = sr
-        let trebleSize = sr > 64_000 ? 2048 : (sr > 32_000 ? 1024 : 512)
-        let bassSize = trebleSize * 4
+        let base = sr > 64_000 ? 2048 : (sr > 32_000 ? 1024 : 512)
+        let bassSize = min(base * 4 * settings.fftScale, AudioFrameHub.capacity)
+        let trebleSize = min(base * settings.fftScale, bassSize / 2)
         bass = FFT(size: bassSize)
         treble = FFT(size: trebleSize)
         window = [Float](repeating: 0, count: min(bassSize, AudioFrameHub.capacity))
