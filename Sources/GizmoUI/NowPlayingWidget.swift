@@ -1435,19 +1435,16 @@ struct NowPlayingStage: View {
         // Content stacks above the visualizer rather than over it; the art
         // shrinks so lyrics, scrubber, controls and extras always fit.
         let vizHeight = area.height * 0.25
-        let fixed = lyricSize * 5.2 + lyricSize * 2.6 + 190
-        let art = max(min(area.height - vizHeight - fixed - 40, area.width * 0.4, area.height * 0.4), 64)
+        // Lyrics off: the art grows into their space instead.
+        let fixed = (showLyrics ? lyricSize * 5.2 : 0) + lyricSize * 2.6 + 190
+        let carouselExtra: CGFloat = hasCarousel(source) ? 0.1 : 0
+        let art = max(min((area.height - vizHeight - fixed - 40) / (1 + carouselExtra), area.width * 0.4,
+                          area.height * (showLyrics ? 0.4 : 0.55)), 64)
         let column = min(max(art * 1.6, 360), area.width * 0.8)
-        // Where the content's top sits with lyrics shown (it's centered then);
-        // without lyrics it stays there so only what's below moves up.
-        let artBlock = art + (hasCarousel(source) ? 20 * art / ArtCarousel.defaultSize : 0)
-        let top = max(16, (area.height - vizHeight - artBlock - fixed - 60) / 2)
         return AnyView(VStack(spacing: 0) {
             VStack(spacing: 12) {
                 artwork(source, track, tint, size: art)
                 trackText(track, tint, size: lyricSize, centered: true)
-                // Lyrics off: the same layout, with the controls moved up
-                // into the lyrics' place and the art where it was.
                 if showLyrics {
                     lyrics(source, track, tint, fontSize: lyricSize, height: lyricSize * 5.2, centered: true)
                         .frame(width: column)
@@ -1456,8 +1453,7 @@ struct NowPlayingStage: View {
                 Controls(source: source, tint: tint).frame(width: min(column, 320))
                 TrackExtras(source: source, track: track, tint: tint).frame(width: min(column, 320))
             }
-            .padding(.top, showLyrics ? 0 : top)
-            .frame(width: area.width, height: max(area.height - vizHeight, 0), alignment: showLyrics ? .center : .top)
+            .frame(width: area.width, height: max(area.height - vizHeight, 0))
             AudioVisualizer(source: source.id, playing: source.isPlaying, colors: track.artGradient ?? [tint], placement: placement,
                             opacity: 0.6)
                 .frame(width: area.width, height: vizHeight)
