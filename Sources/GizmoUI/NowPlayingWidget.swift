@@ -967,7 +967,9 @@ private struct ArtCarousel: View {
         ZStack {
             RoundedRectangle(cornerRadius: 10).fill(Color(hex: color).opacity(0.22))
             if let path = card?.artworkPath, let image = ArtImages.image(path) {
+                // Queue art is small; soften it so it doesn't look pixelated.
                 Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
+                    .blur(radius: ArtView.softBlur(size), opaque: true)
             } else {
                 Image(systemName: symbol).font(.system(size: 28 * scale, weight: .light)).foregroundStyle(Color(hex: color))
             }
@@ -1027,11 +1029,21 @@ private struct ArtView: View {
     let onTap: @MainActor () -> Void
     @State private var tilt: CGSize = .zero
 
+    /// The blur that hides low-resolution queue art at `size`.
+    static func softBlur(_ size: CGFloat) -> CGFloat { max(1.5, size / 110) }
+
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 12).fill(Color(hex: tint).opacity(0.25))
-            if let image = path.flatMap({ ArtImages.image($0) }) ?? fallback.flatMap({ ArtImages.image($0) }) {
+            if let image = path.flatMap({ ArtImages.image($0) }) {
                 Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
+                    .id(key)
+                    .transition(.opacity)
+            } else if let image = fallback.flatMap({ ArtImages.image($0) }) {
+                // The neighbor's small art, softened like the neighbor was,
+                // until the track's own art arrives.
+                Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
+                    .blur(radius: Self.softBlur(size), opaque: true)
                     .id(key)
                     .transition(.opacity)
             } else {
