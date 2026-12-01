@@ -124,6 +124,15 @@ struct SceneOptionsTests {
         // A popover function (a callback id) isn't a popover size.
         #expect(SceneOptions.parse(["popover": ["$fn": 3]]).popoverSize == nil)
     }
+
+    @Test func parsesSpeedZoomAndPartScale() {
+        let o = SceneOptions.parse(["model": "m.glb", "speed": 2, "zoom": .number(1.5),
+                                    "parts": ["liquid": ["scale": [.number(0.4), 1, 1]]]])
+        #expect(o.speed == 2 && o.zoom == 1.5)
+        #expect(o.parts["liquid"]?.scale == [0.4, 1, 1])
+        let d = SceneOptions.parse(["model": "m.glb"])
+        #expect(d.speed == 1 && d.zoom == 1)
+    }
 }
 
 @Suite struct CavaTests {

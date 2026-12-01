@@ -125,15 +125,42 @@ ui.scene({
   cross-fades over `blend` seconds. `ctx.scene.play(clip, { once })` plays
   one on top and returns to the current clip; `ctx.scene.clips()` lists
   them once the model has loaded.
-- **Parts**: `parts` and `ctx.scene.set(name, { color, visible, rotation })`
-  change glTF nodes by name. `ctx.scene.on("click", (part) => ...)` tells
+- **Parts**: `parts` and `ctx.scene.set(name, { color, visible, rotation, scale })`
+  change glTF nodes by name. `scale` survives clips, so a part can show a
+  level (a bar filling up) while an animation plays. `ctx.scene.on("click", (part) => ...)` tells
   you which node was clicked.
 - **Looks**: `toon` is flat color with an outline (the default; the outline needs macOS 15), `pbr` uses
   the model's own materials and lighting, `unlit` is flat color only.
+- **Speed and framing**: `speed` sets the clip rate (1 = as authored), so
+  it can follow a value; `zoom` above 1 brings the camera closer for models
+  much wider than tall.
 - **Cost**: a scene only renders while it animates or you drag it. When it
   is still, it is swapped for a snapshot, so a resting model costs nothing.
 - `popover` can also be a function that returns your own widget tree,
   like any pill.
+
+### 3D on the bar
+
+These rules hold for every 3D item, built in or from a plugin. The built-in
+battery follows them too: it's a `.glb` (`models/battery.glb`) drawn by the
+same engine as plugin models.
+
+- **One engine.** 3D goes through `ui.scene` (a model file) or `ui.globe`.
+  A plugin can't add a 3D view of its own, and built-in widgets don't
+  either: no SceneKit, Metal or RealityKit views made by hand inside a
+  pill. A live 3D view left in the bar's panel can stop every item on the
+  bar from taking clicks, so one item breaks them all.
+- **Still when nothing moves.** The engine draws a snapshot whenever the
+  model rests, and goes live only while a clip plays or you drag it. Loop
+  a clip only while something is actually happening (charging, playing);
+  otherwise use a short still clip that plays once.
+- **Clicks stay with the bar.** A model inside a pill without its own
+  `onClick` passes clicks to the pill. Dragging to turn a model is for the
+  popover and full screen, never the bar.
+- **Change the model, not the view.** Show state through `parts` (color,
+  scale, visible), the clip and its `speed`; don't rebuild the model.
+- **Size to the pill.** Keep a few points above and below the model; use
+  `zoom` rather than a bigger frame for wide models.
 
 `ui.globe` is the built-in dot globe, with the day side lit from the sun's
 real position:

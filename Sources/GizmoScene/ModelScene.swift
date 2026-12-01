@@ -186,6 +186,13 @@ public final class ModelScene {
                 let rad = r.map { Float($0) * .pi / 180 }
                 e.orientation = simd_quatf(angle: rad[1], axis: [0, 1, 0]) * simd_quatf(angle: rad[0], axis: [1, 0, 0]) * simd_quatf(angle: rad[2], axis: [0, 0, 1])
             }
+            if let s = o.scale, s.count == 3 {
+                let scale = SIMD3(Float(s[0]), Float(s[1]), Float(s[2]))
+                e.scale = scale
+                // Clips pose every node from its rest transform; keep the
+                // new scale as the rest, so a playing clip doesn't undo it.
+                if let i = nodes.first(where: { $0.value === e })?.key { rest[i]?.scale = scale }
+            }
         }
         if let hex = o.color, let c = RGBA(hex: hex) {
             let color = NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a)

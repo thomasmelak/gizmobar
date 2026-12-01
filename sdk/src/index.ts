@@ -59,8 +59,12 @@ export interface SceneOptions {
   /** Degrees per second, or "slow" | "medium" | "fast". */
   spin?: number | "slow" | "medium" | "fast";
   camera?: { yaw?: number };
+  /** Clip playback rate; 1 = as authored. */
+  speed?: number;
+  /** > 1 moves the camera closer than the fit to the model's bounding sphere (wide models). */
+  zoom?: number;
   /** Per-node overrides by glTF node name. */
-  parts?: Record<string, { visible?: boolean; color?: Color; rotation?: [number, number, number] }>;
+  parts?: Record<string, { visible?: boolean; color?: Color; rotation?: [number, number, number]; scale?: [number, number, number] }>;
   caption?: string;
   onClick?: () => void;
   /** A popover of your own, or a bigger copy of the model you can orbit. */
@@ -78,7 +82,7 @@ export interface GlobeOptions {
 
 export interface SceneControl {
   play(clip: string, opts?: { once?: boolean; blend?: number }): void;
-  set(part: string, o: { rotation?: [number, number, number]; color?: Color; visible?: boolean }): void;
+  set(part: string, o: { rotation?: [number, number, number]; scale?: [number, number, number]; color?: Color; visible?: boolean }): void;
   on(event: "click", cb: (part: string) => void): () => void;
   clips(): string[];
 }
