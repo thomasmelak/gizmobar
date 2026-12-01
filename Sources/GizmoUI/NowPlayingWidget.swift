@@ -958,7 +958,7 @@ private struct ArtCarousel: View {
         }
         .frame(height: size + 20 * scale)
         .frame(maxWidth: .infinity)
-        .modifier(ClipIf(on: clip))
+        .modifier(ClipIf(on: clip, margin: 32 * scale))
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 8)
@@ -1036,11 +1036,13 @@ private struct ArtCarousel: View {
     }
 }
 
-/// Clips to the frame only when `on`.
+/// Clips only when `on`, `margin` outside the frame so the art's glow
+/// shows whole while a swiped cover still stops short of what's beside it.
 private struct ClipIf: ViewModifier {
     let on: Bool
+    var margin: CGFloat = 0
     func body(content: Content) -> some View {
-        if on { content.clipped() } else { content }
+        if on { content.padding(margin).clipped().padding(-margin) } else { content }
     }
 }
 
