@@ -900,7 +900,7 @@ private struct ArtCarousel: View {
         ZStack {
             neighbor(source.previous?.first, symbol: "backward.fill", at: -1, x: x)
             neighbor(source.upNext?.first, symbol: "forward.fill", at: 1, x: x)
-            ArtView(path: track.artworkPath, key: track.key, tint: tint, size: size) {
+            ArtView(path: track.artworkPath, key: track.key, tint: tint, size: size, fallback: fallbackPath) {
                 store.request(BarRequest.mediaToggle)
             }
             .offset(x: x)
@@ -934,6 +934,14 @@ private struct ArtCarousel: View {
             swiped = nil
             drag = 0
         }
+    }
+
+    /// The neighbor card's art for the track now playing, while the track's
+    /// own art is still loading: after a swipe (or skip) the player reports
+    /// the new track before its artwork, and the card already has it.
+    private var fallbackPath: String? {
+        let cards = (source.upNext ?? []) + (source.previous ?? [])
+        return cards.first { $0.title == track.title && $0.artworkPath != nil }?.artworkPath
     }
 
     private func commit(to x: CGFloat, _ request: String) {
@@ -1003,13 +1011,15 @@ private struct ArtView: View {
     let key: String
     let tint: String
     var size: CGFloat = 220
+    /// Shown while `path` has no image yet (the art is still loading).
+    var fallback: String? = nil
     let onTap: @MainActor () -> Void
     @State private var tilt: CGSize = .zero
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 12).fill(Color(hex: tint).opacity(0.25))
-            if let path, let image = ArtImages.image(path) {
+            if let image = path.flatMap({ ArtImages.image($0) }) ?? fallback.flatMap({ ArtImages.image($0) }) {
                 Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
                     .id(key)
                     .transition(.opacity)
