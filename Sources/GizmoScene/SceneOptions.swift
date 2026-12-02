@@ -28,6 +28,19 @@ public struct SceneOptions: Sendable, Equatable {
     /// Camera height as an angle above the model's centre, degrees; nil
     /// keeps the default slight look down.
     public var pitch: Double?
+    /// A soft light in `color` drawn behind the model around `part`,
+    /// following it as the model turns.
+    public var glow: Glow?
+
+    public struct Glow: Sendable, Equatable {
+        public var part: String
+        public var color: String
+        /// Opacity at the centre, 0...1.
+        public var strength: Double
+        public init(part: String, color: String, strength: Double = 0.5) {
+            self.part = part; self.color = color; self.strength = strength
+        }
+    }
 
     public static func parse(_ v: JSONValue) -> SceneOptions {
         func num(_ v: JSONValue?) -> Double? { if case .number(let n)? = v { return n }; return nil }
@@ -39,6 +52,9 @@ public struct SceneOptions: Sendable, Equatable {
         o.speed = min(max(num(v["speed"]) ?? 1, 0), 10)
         o.zoom = min(max(num(v["zoom"]) ?? 1, 0.2), 5)
         o.pitch = (num(v["camera"]?["pitch"]) ?? num(v["pitch"])).map { min(max($0, -80), 80) }
+        if let g = v["glow"], let part = g["part"]?.string {
+            o.glow = Glow(part: part, color: g["color"]?.string ?? "#ffffff", strength: min(max(num(g["strength"]) ?? 0.5, 0), 1))
+        }
         if let s = v["animation"]?.string { o.clip = s }
         else if let a = v["animation"], case .object = a {
             o.clip = a["clip"]?.string

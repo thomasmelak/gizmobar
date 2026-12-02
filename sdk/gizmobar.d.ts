@@ -55,6 +55,8 @@ declare module "@gizmobar/sdk" {
     speed?: number;
     /** > 1 moves the camera closer than the fit to the model's bounding sphere (wide models). */
     zoom?: number;
+    /** A soft light behind the model around a node, following it as the model turns. */
+    glow?: { part: string; color?: string; strength?: number };
     /** Per-node overrides by glTF node name. */
     parts?: Record<string, { visible?: boolean; color?: Color; rotation?: [number, number, number]; scale?: [number, number, number]; position?: [number, number, number] }>;
     caption?: string;
