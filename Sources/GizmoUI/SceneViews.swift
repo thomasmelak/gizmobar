@@ -136,12 +136,19 @@ struct ModelSceneView: NSViewRepresentable {
     var onLoaded: (([String]) -> Void)?
     /// Bumped by the plugin to play a clip once or change parts.
     var command: SceneCommand?
+    /// A part whose on-screen box `onTrack` reports (top-left origin, view
+    /// points) whenever it moves: a spin, a drag, a new size. For things
+    /// drawn around the model, like a glow, to stay with it.
+    var track: String?
+    var onTrack: ((CGRect) -> Void)?
 
     func makeNSView(context: Context) -> ModelSceneHost {
         let v = ModelSceneHost()
         v.configure(url: url, options: options, orbit: orbit)
         v.onClick = onClick
         v.onLoaded = onLoaded
+        v.track = track
+        v.onTrack = onTrack
         // A new view starts from the plugin's clip, not from an old one-shot.
         if let command { v.skip(command) }
         return v
@@ -150,6 +157,8 @@ struct ModelSceneView: NSViewRepresentable {
     func updateNSView(_ v: ModelSceneHost, context: Context) {
         v.onClick = onClick
         v.onLoaded = onLoaded
+        v.track = track
+        v.onTrack = onTrack
         v.configure(url: url, options: options, orbit: orbit)
         if let command { v.apply(command) }
     }
@@ -167,6 +176,9 @@ public struct SceneCommand: Sendable, Equatable {
 final class ModelSceneHost: NSView {
     var onClick: ((String?) -> Void)?
     var onLoaded: (([String]) -> Void)?
+    var track: String?
+    var onTrack: ((CGRect) -> Void)?
+    private var tracked: CGRect?
     private var arView: ARView?
     private let still = NSImageView()
     private var scene: ModelScene?
@@ -218,7 +230,34 @@ final class ModelSceneHost: NSView {
             if onceReturn != nil { onceReturn = clip } else { transition(to: clip, blend: Float(options.blend)) }
         }
         if let scene { for (name, o) in options.parts { scene.apply(part: name, o) } }
+        reportTrack()
         wake()
+    }
+
+    override func layout() {
+        super.layout()
+        reportTrack()
+    }
+
+    /// Projects the tracked part's bounds to the view and reports the box
+    /// around them when it moved by more than half a point.
+    private func reportTrack() {
+        guard let track, let onTrack, let scene, let arView, let part = scene.root.findEntity(named: track),
+              bounds.width > 0 else { return }
+        arView.frame = bounds
+        let b = part.visualBounds(relativeTo: nil)
+        guard !b.isEmpty else { return }
+        var r = CGRect.null
+        for i in 0..<8 {
+            let c = SIMD3(i & 1 == 0 ? b.min.x : b.max.x, i & 2 == 0 ? b.min.y : b.max.y, i & 4 == 0 ? b.min.z : b.max.z)
+            // ARView isn't flipped: y grows up; SwiftUI's grows down.
+            guard let p = arView.project(c) else { return }
+            r = r.union(CGRect(x: p.x, y: bounds.height - p.y, width: 0, height: 0))
+        }
+        if let t = tracked, abs(t.minX - r.minX) < 0.5, abs(t.minY - r.minY) < 0.5,
+           abs(t.width - r.width) < 0.5, abs(t.height - r.height) < 0.5 { return }
+        tracked = r
+        onTrack(r)
     }
 
     private func load() {
@@ -267,6 +306,7 @@ final class ModelSceneHost: NSView {
             pos = scene.center + SIMD3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * distance
         }
         camera.look(at: scene.center, from: pos, relativeTo: nil)
+        reportTrack()
     }
 
     // MARK: Playback

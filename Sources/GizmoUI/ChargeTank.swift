@@ -23,10 +23,16 @@ struct ChargeTank: View {
     let watts: Double
     /// Bar size: no dragging, clicks go to the pill.
     var compact = false
+    /// Where the liquid is on screen, from the model view, so the glow
+    /// follows it as the popover's model spins or is dragged.
+    @State private var liquid: CGRect?
 
     var body: some View {
         if let url = Self.modelURL {
-            ModelSceneView(url: url, options: Self.options(level: level, watts: watts, compact: compact), orbit: !compact)
+            ModelSceneView(url: url, options: Self.options(level: level, watts: watts, compact: compact), orbit: !compact,
+                           track: compact ? nil : "liquid", onTrack: compact ? nil : { r in
+                               DispatchQueue.main.async { liquid = r }
+                           })
                 .allowsHitTesting(!compact)
                 .background { glow }
         } else {
@@ -42,14 +48,15 @@ struct ChargeTank: View {
         let strength = watts > 0 && l < 0.995 ? 0.5 + min(watts, 96) / 96 * 0.3 : 0.3
         return GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height
-            // The tube spans roughly the middle 80% of the frame; the glow
-            // sits on the liquid's middle.
-            let x = w * (0.1 + 0.8 * l / 2)
+            // On the liquid as the model view reports it; before that (and
+            // in the bar, which doesn't turn) the tube spans roughly the
+            // middle 80% of the frame, side-on.
+            let box = liquid ?? CGRect(x: w * 0.1, y: h * 0.3, width: w * 0.8 * l, height: h * 0.4)
             Ellipse()
                 .fill(RadialGradient(colors: [Self.color(c, 1, strength), Self.color(c, 1, strength * 0.35), Self.color(c, 1, 0)],
-                                     center: .center, startRadius: 0, endRadius: max(w * (0.15 + 0.3 * l), h * 0.5)))
-                .frame(width: w * (0.3 + 0.6 * l) + h, height: h * (compact ? 1.3 : 1.1))
-                .position(x: x, y: h / 2)
+                                     center: .center, startRadius: 0, endRadius: liquid == nil ? max(w * (0.15 + 0.3 * l), h * 0.5) : max(box.width * 0.6, h * 0.5)))
+                .frame(width: liquid == nil ? w * (0.3 + 0.6 * l) + h : box.width * 1.1 + h, height: h * (compact ? 1.3 : 1.1))
+                .position(x: box.midX, y: box.midY)
                 .blur(radius: compact ? 2 : 8)
         }
         .allowsHitTesting(false)
