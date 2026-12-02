@@ -88,6 +88,8 @@ struct ChargeTank: View {
         o.yaw = compact ? 0 : 30
         o.pitch = compact ? 0 : 18
         o.zoom = compact ? 1.65 : 1.35
+        // The popover turns it slowly on its own; the bar stays still.
+        o.spin = compact ? 0 : 15
         let c = rgb(level: l)
         let edge = -innerLength / 2 + max(innerLength * l, 0.14)
         // The body stops short of the front, so the wave hides its end.
