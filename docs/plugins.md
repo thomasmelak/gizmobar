@@ -139,6 +139,9 @@ ui.scene({
   it can follow a value; `zoom` above 1 brings the camera closer for models
   much wider than tall; `camera: { yaw, pitch }` turns the view around and
   above the model, in degrees.
+- **Glow**: `glow: { part, color, strength }` draws a soft light behind the
+  model around a node, and keeps it on that node as the model spins or is
+  dragged.
 - **Cost**: a scene only renders while it animates or you drag it. When it
   is still, it is swapped for a snapshot, so a resting model costs nothing.
 - `popover` can also be a function that returns your own widget tree,

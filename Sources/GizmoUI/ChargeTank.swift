@@ -28,7 +28,9 @@ struct ChargeTank: View {
         if let url = Self.modelURL {
             ModelSceneView(url: url, options: Self.options(level: level, watts: watts, compact: compact), orbit: !compact)
                 .allowsHitTesting(!compact)
-                .background { glow }
+                // The popover's glow is drawn by the model view, so it
+                // follows the liquid as the battery turns.
+                .background { if compact { glow } }
         } else {
             Image(systemName: "battery.75percent").font(.system(size: 15, weight: .light))
         }
@@ -39,7 +41,7 @@ struct ChargeTank: View {
     private var glow: some View {
         let l = min(max(level, 0.02), 1)
         let c = Self.rgb(level: l)
-        let strength = watts > 0 && l < 0.995 ? 0.5 + min(watts, 96) / 96 * 0.3 : 0.3
+        let strength = Self.glowStrength(level: l, watts: watts)
         return GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height
             // The tube spans roughly the middle 80% of the frame; the glow
@@ -88,6 +90,8 @@ struct ChargeTank: View {
         o.yaw = compact ? 0 : 30
         o.pitch = compact ? 0 : 18
         o.zoom = compact ? 1.65 : 1.35
+        // The popover turns it slowly on its own; the bar stays still.
+        o.spin = compact ? 0 : 15
         let c = rgb(level: l)
         let edge = -innerLength / 2 + max(innerLength * l, 0.14)
         // The body stops short of the front, so the wave hides its end.
@@ -96,6 +100,7 @@ struct ChargeTank: View {
         // shade darker than the liquid, so the end reads as a surface.
         o.parts["front"] = PartOverride(visible: charging, color: hex(c), position: [edge, 0, 0])
         o.parts["flat"] = PartOverride(visible: !charging, color: hex(c), position: [edge, 0, 0])
+        if !compact { o.glow = .init(part: "liquid", color: hex(c), strength: glowStrength(level: l, watts: watts)) }
         o.parts["wave"] = PartOverride(color: hex(c * 0.72))
         o.parts["flatface"] = PartOverride(color: hex(c * 0.72))
         for k in 0..<8 {
@@ -130,6 +135,11 @@ struct ChargeTank: View {
     static func hex(_ c: SIMD3<Double>) -> String {
         func v(_ x: Double) -> Int { Int(min(max(x, 0), 255).rounded()) }
         return String(format: "#%02x%02x%02x", v(c.x), v(c.y), v(c.z))
+    }
+
+    /// Brighter while taking charge, more so with more power.
+    static func glowStrength(level: Double, watts: Double) -> Double {
+        watts > 0 && level < 0.995 ? 0.5 + min(watts, 96) / 96 * 0.3 : 0.3
     }
 
     /// Streak speed: slow on a trickle, quick at full power.

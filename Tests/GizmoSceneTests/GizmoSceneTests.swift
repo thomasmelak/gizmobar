@@ -133,6 +133,9 @@ struct SceneOptionsTests {
         let d = SceneOptions.parse(["model": "m.glb"])
         #expect(d.speed == 1 && d.zoom == 1 && d.pitch == nil)
         #expect(SceneOptions.parse(["camera": ["pitch": 18]]).pitch == 18)
+        #expect(d.glow == nil)
+        #expect(SceneOptions.parse(["glow": ["part": "liquid", "color": "#ff0000", "strength": 3]]).glow
+                == .init(part: "liquid", color: "#ff0000", strength: 1))
     }
 }
 
