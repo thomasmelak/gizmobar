@@ -33,7 +33,7 @@ public struct GizmoConfig: Sendable, Equatable, Decodable {
         spotify: SpotifySettings = .init(),
         lyrics: LyricsSettings = .init(),
         plugins: [String: JSONValue] = [:],
-        launchAtLogin: Bool = false
+        launchAtLogin: Bool = true
     ) {
         self.bar = bar
         self.theme = theme

@@ -2,7 +2,7 @@
 # Every key is optional. `gizmo reload` applies changes.
 
 theme = "gruvbox-dark"
-launch_at_login = false
+launch_at_login = true   # start the bar when you log in
 
 [bar]
 position = "bottom"   # bottom | top
