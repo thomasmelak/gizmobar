@@ -33,7 +33,8 @@ cask "gizmobar" do
     Open a new terminal window (or run `rehash` in zsh) to use `gizmo`.
   EOS
 
-  uninstall quit: "io.thomasmelak.gizmobar"
+  uninstall launchctl: "io.thomasmelak.gizmobar",
+            quit:      "io.thomasmelak.gizmobar"
 
   zap trash: [
     "~/Library/Application Support/Gizmobar",

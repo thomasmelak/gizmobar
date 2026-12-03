@@ -1,5 +1,4 @@
 import AppKit
-import ServiceManagement
 import UniformTypeIdentifiers
 import GizmoCore
 import GizmoIPC
@@ -297,12 +296,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateLoginItem(_ enabled: Bool) {
-        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
-        do {
-            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-        } catch {
-            NSLog("gizmobar: login item: \(error)")
-        }
+        LoginItem.update(enabled: enabled)
     }
 
     // MARK: - CLI

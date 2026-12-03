@@ -31,6 +31,14 @@ for link in "$HOME/.local/bin/gizmo" /opt/homebrew/bin/gizmo /usr/local/bin/gizm
     fi
 done
 
+echo "==> Removing the login item"
+AGENT="$HOME/Library/LaunchAgents/$BUNDLE_ID.plist"
+if [ -f "$AGENT" ]; then
+    launchctl bootout "gui/$(id -u)" "$AGENT" 2>/dev/null || true
+    rm -f "$AGENT"
+    echo "    removed $AGENT"
+fi
+
 echo "==> Removing state and settings"
 rm -rf "$HOME/Library/Application Support/Gizmobar"
 defaults delete "$BUNDLE_ID" 2>/dev/null || true
